@@ -6,7 +6,7 @@ Team 7 thành viên, chia 3 nhóm, phát triển trong 8 tuần (26/10 – 20/12
 
 ```
 ROBOTHOCTAP/
-├── be/            # Nhóm BE — FastAPI + SQLite, API sự kiện, LLM client
+├── be/            # Nhóm BE — FastAPI + PostgreSQL, API sự kiện, LLM client
 ├── ai/            # Nhóm Training AI — camera, tư thế, tập trung, prompt
 └── web-service/   # Nhóm Web & Service — Dashboard giáo viên/phụ huynh (Vue 3)
 ```
