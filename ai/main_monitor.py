@@ -7,9 +7,12 @@ Chạy:
     python main_monitor.py --attention  # chỉ giám sát buồn ngủ + quay đầu
     python main_monitor.py --gate       # chỉ giám sát cắt trang vở + Cổng riêng tư (Privacy Gate)
     python main_monitor.py --all        # tường minh chạy toàn bộ 3 luồng (giống mặc định)
+    python main_monitor.py --question "Bài 3 con chưa hiểu"   # câu hỏi của bé gửi kèm ảnh trang
 
 Phím tắt khi chạy:
-    'c' : Chụp & quét kiểm duyệt trang vở/khung hình qua Cổng riêng tư + Tối ưu Token
+    'c' : Chụp → Cổng riêng tư → (qua) tối ưu ảnh → hỏi LLM vision chạy nền → in phản hồi + gửi log
+          (chỉ chữ/số) về backend /llm-log; (bị chặn) ghi lý do chặn về backend, 0 byte ảnh ra ngoài.
+          Cần GEMINI_API_KEY trong biến môi trường hoặc ai/.env; thiếu key → chế độ offline.
     'm' : Bật/Tắt chế độ [Tự động xóa/làm mờ mặt] vs [Chặn nghiêm ngặt]
     'b' : Đổi kiểu che mặt giữa [BLUR - Làm mờ Pixelate] và [BLACKOUT - Hộp đen]
     's' : Lưu ảnh mẫu kiểm thử vào ai/data/privacy_passed/ hoặc privacy_blocked/
@@ -21,6 +24,7 @@ import sys
 import cv2
 import time
 import argparse
+import threading
 import numpy as np
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -41,6 +45,8 @@ try:
     from ai.detectors.privacy_gate import PrivacyGateDetector
     from ai.analyzers.posture_tracker import PostureDebounceTracker
     from ai.clients.backend_client import BackendEventPublisher
+    from ai.clients.llm_client import PageTutorClient
+    from ai.prompts.llm_socratic import SOCRATIC_SYSTEM_PROMPT
     from ai.utils.image_optimizer import optimize_for_llm
 except ImportError:
     from detectors.posture_math import calculate_shoulder_tilt, calculate_neck_tilt, calculate_head_desk_proxy
@@ -50,7 +56,12 @@ except ImportError:
     from detectors.privacy_gate import PrivacyGateDetector
     from analyzers.posture_tracker import PostureDebounceTracker
     from clients.backend_client import BackendEventPublisher
+    from clients.llm_client import PageTutorClient
+    from prompts.llm_socratic import SOCRATIC_SYSTEM_PROMPT
     from utils.image_optimizer import optimize_for_llm
+
+PAGE_MODE = "DAY_HOC"  # Chế độ gợi mở Socratic cho bài trên trang vở
+DEFAULT_PAGE_QUESTION = "Con đang làm bài trên trang vở này, Robot gợi ý giúp con từng bước nhé."
 
 
 # ──────────────────────────────────────────────
@@ -286,11 +297,34 @@ def _show_gate_subwindow(privacy_gate, source_img, gate_res, subwindow_positione
         subwindow_positioned_ref[0] = True
 
 
+def _ask_llm_in_background(tutor, publisher, image_jpeg: bytes, est_tokens: int,
+                           question: str, t_capture: float, llm_state: dict):
+    """
+    Chạy trong luồng nền để camera + cảnh báo tư thế không bị đứng khi chờ LLM (D3).
+    Ảnh chỉ tồn tại trong RAM của luồng này và được giải phóng khi hàm kết thúc (Q10).
+    """
+    res = tutor.ask_page(image_jpeg, question, est_tokens)
+    del image_jpeg
+    # Q8: độ trễ tính từ lúc bấm chụp tới lúc có phản hồi (gồm cổng + tối ưu + LLM)
+    total_ms = round((time.perf_counter() - t_capture) * 1000)
+    llm_state.update(busy=False, status=res["status"], latency_ms=total_ms)
+
+    print("\n" + "─" * 60)
+    print(f"🤖 PHẢN HỒI LLM [{res['status']}] — chụp→phản hồi {total_ms / 1000:.1f}s"
+          + (f" (LLM {res['llm_latency_ms'] / 1000:.1f}s)" if res.get("llm_latency_ms") else ""))
+    print(f"   Token: vào {res['input_tokens']} (ảnh {res['image_tokens']}) | ra {res['output_tokens']}")
+    print(f"   {res['answer']}")
+    logged = publisher.send_llm_log(PAGE_MODE, question, res, total_ms if res["status"] == "ok" else None)
+    print(f"   📝 Log LLM gửi backend: {'OK' if logged else 'thất bại (backend tắt?)'}")
+    print("─" * 60 + "\n")
+
+
 # ──────────────────────────────────────────────
 # VÒNG LẶP CHÍNH
 # ──────────────────────────────────────────────
 
-def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = True, save_samples: bool = False):
+def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = True, save_samples: bool = False,
+                page_question: str = DEFAULT_PAGE_QUESTION):
     mode_label = []
     if enable_pose:      mode_label.append("POSE")
     if enable_attention: mode_label.append("ATTENTION")
@@ -321,6 +355,11 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
     cooldown_sec = cfg["reminder_cooldown_seconds"]
     attn_debounce = cfg["debounce_seconds"]
     print(f"⚙️  Ngưỡng cấu hình ({cfg['source']}): Tư thế sai={bad_thresh:.0f}s | Tập trung={attn_debounce:.0f}s | Cooldown={cooldown_sec:.0f}s")
+
+    tutor = PageTutorClient(SOCRATIC_SYSTEM_PROMPT) if enable_gate else None
+    llm_state = {"busy": False, "status": "", "latency_ms": None}
+    if tutor:
+        print(f"🤖 LLM vision: {tutor.model if tutor.configured else 'CHƯA CÓ GEMINI_API_KEY → chế độ offline'}")
 
     # Mỗi luồng cảnh báo dùng PostureDebounceTracker riêng với Cooldown 120s đồng bộ
     tracker          = PostureDebounceTracker(bad_duration_threshold=bad_thresh, cooldown_seconds=cooldown_sec)
@@ -425,6 +464,10 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
 
         cv2.putText(frame, f"FPS: {smoothed_fps:.1f}  Mode: {'+'.join(mode_label)}",
                     (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (255, 255, 255), 2)
+        if tutor and (llm_state["busy"] or llm_state["status"]):
+            llm_text = ("AI: dang doc trang vo..." if llm_state["busy"]
+                        else f"AI: {llm_state['status']} ({llm_state['latency_ms'] / 1000:.1f}s) - xem console")
+            cv2.putText(frame, llm_text, (20, 58), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 2)
 
         cv2.imshow("Robot Hoc Tap - Monitor", frame)
         key = cv2.waitKey(1) & 0xFF
@@ -450,7 +493,9 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             )
             _show_gate_subwindow(privacy_gate, last_captured_target, last_gate_res, subwin_moved)
         elif enable_gate and key == ord('c'):
-            target_img = warped if warped is not None else raw_frame
+            # Brief mục 3 + Kiến trúc 04 §4(1): chỉ ẢNH TRANG ĐÃ CẮT mới được gửi lên LLM, không bao giờ cả khung hình
+            is_page_crop = warped is not None
+            target_img = warped if is_page_crop else raw_frame
             last_captured_target = target_img.copy()
             t0 = time.perf_counter()
             last_gate_res = privacy_gate.evaluate_image(
@@ -465,13 +510,29 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             print(f"  Lý do      : {last_gate_res['reason']}")
             print(f"  Khuôn mặt  : {last_gate_res['faces_count']} | Tỷ lệ da: {last_gate_res['skin_ratio']*100:.1f}%")
 
-            if last_gate_res["is_safe"] and last_gate_res.get("sanitized_image") is not None:
+            if last_gate_res["is_safe"] and not is_page_crop:
+                print("  📄 Chưa nhận ra trang vở trong khung → KHÔNG gửi LLM (chỉ ảnh trang đã cắt mới được gửi).")
+                print("     Con đặt vở vào giữa khung, chờ Robot khoanh được trang vở rồi nhấn 'c' lại nhé.")
+            elif last_gate_res["is_safe"] and last_gate_res.get("sanitized_image") is not None:
                 sanitized = last_gate_res["sanitized_image"]
                 opt_res = optimize_for_llm(sanitized)
                 print(f"  ✅ Tối ưu Token (Phúc): Giảm {opt_res['reduction_pct']}% | ~{opt_res['estimated_tokens']} tokens")
-                print("  🚀 SẴN SÀNG GỬI ẢNH ĐÃ BẢO VỆ DANH TÍNH LÊN LLM!")
+                if llm_state["busy"]:
+                    print("  ⏳ Robot đang chờ câu trả lời trước, con đợi chút rồi chụp lại nhé.")
+                else:
+                    llm_state.update(busy=True, status="")
+                    print("  🚀 Gửi ảnh đã bảo vệ danh tính lên LLM (chạy nền, camera vẫn hoạt động)...")
+                    threading.Thread(
+                        target=_ask_llm_in_background,
+                        args=(tutor, publisher, opt_res["image_bytes"], opt_res["estimated_tokens"],
+                              page_question, t0, llm_state),
+                        daemon=True,
+                    ).start()
+                del opt_res, sanitized
             else:
                 print("  🚫 CHẶN AN TOÀN: 0 byte ảnh được gửi ra Cloud!")
+                sent = publisher.send_privacy_block(last_gate_res["status_code"], last_gate_res["reason"])
+                print(f"  📝 Ghi log lý do chặn (C3, không kèm ảnh): {'OK' if sent else 'backend tắt'}")
             print("=" * 60 + "\n")
         elif enable_gate and key == ord('s'):
             if not save_samples:
@@ -515,13 +576,15 @@ if __name__ == "__main__":
     group.add_argument("--gate",      action="store_true", help="Chỉ giám sát cắt trang vở + Cổng riêng tư")
     group.add_argument("--all",       action="store_true", help="Chạy cả Pose + Attention + Privacy Gate (mặc định)")
     parser.add_argument("--save-samples", action="store_true", help="Cho phép phím 's' lưu ảnh mẫu test xuống đĩa (mặc định tắt để đảm bảo Q10: 0 byte ghi đĩa)")
+    parser.add_argument("--question", default=DEFAULT_PAGE_QUESTION, help="Câu hỏi của bé gửi kèm ảnh trang vở khi nhấn 'c'")
     args = parser.parse_args()
 
+    common = {"save_samples": args.save_samples, "page_question": args.question}
     if args.pose:
-        run_monitor(enable_pose=True,  enable_attention=False, enable_gate=False, save_samples=args.save_samples)
+        run_monitor(enable_pose=True,  enable_attention=False, enable_gate=False, **common)
     elif args.attention:
-        run_monitor(enable_pose=False, enable_attention=True,  enable_gate=False, save_samples=args.save_samples)
+        run_monitor(enable_pose=False, enable_attention=True,  enable_gate=False, **common)
     elif args.gate:
-        run_monitor(enable_pose=False, enable_attention=False, enable_gate=True,  save_samples=args.save_samples)
+        run_monitor(enable_pose=False, enable_attention=False, enable_gate=True,  **common)
     else:
-        run_monitor(enable_pose=True,  enable_attention=True,  enable_gate=True,  save_samples=args.save_samples)
+        run_monitor(enable_pose=True,  enable_attention=True,  enable_gate=True,  **common)
