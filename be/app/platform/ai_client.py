@@ -100,7 +100,10 @@ def gemini_completion(system_prompt, question):
         raise LLMNotConfigured("Chưa cấu hình Gemini")
     result = _request(
         f"https://generativelanguage.googleapis.com/v1beta/models/{settings.gemini_model}:generateContent",
-        {"contents": [{"parts": [{"text": f"{system_prompt} {question}"}]}]},
+        # Prompt hệ thống đi riêng qua systemInstruction: nếu ghép chung một chuỗi với câu hỏi,
+        # prompt dài (có ví dụ mẫu) khiến model tưởng câu hỏi là một phần ví dụ và bỏ qua nó.
+        {"systemInstruction": {"parts": [{"text": system_prompt}]},
+         "contents": [{"role": "user", "parts": [{"text": question}]}]},
         {"x-goog-api-key": api_key},
     )
     try:
