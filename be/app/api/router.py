@@ -2,11 +2,13 @@
 from fastapi import APIRouter, Depends
 
 from app.api.dependencies import get_current_admin, get_current_device
-from app.api.routes import auth, devices, events, health, prompts, providers, settings, stats
+from app.api.routes import auth, devices, events, health, llm_logs, prompts, providers, settings, stats
 
 legacy_router = APIRouter()
 legacy_router.include_router(events.router)
 legacy_router.include_router(stats.legacy_router)
+legacy_router.include_router(llm_logs.router)
+legacy_router.include_router(llm_logs.history_router)
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(health.router)
@@ -18,3 +20,5 @@ router.include_router(settings.router)
 router.include_router(events.router, dependencies=[Depends(get_current_device)])
 router.include_router(stats.legacy_router, dependencies=[Depends(get_current_admin)])
 router.include_router(stats.router, dependencies=[Depends(get_current_admin)])
+router.include_router(llm_logs.router, dependencies=[Depends(get_current_device)])
+router.include_router(llm_logs.history_router, dependencies=[Depends(get_current_admin)])

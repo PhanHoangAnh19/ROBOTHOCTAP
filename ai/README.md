@@ -67,6 +67,21 @@ cd ai && python3 main_monitor.py
   - `State`: Đếm thời gian ngồi sai liên tục đủ 10 giây sẽ kích hoạt cảnh báo đỏ `CANH BAO: NGOI THANG LUNG!` và bắn sự kiện sang Dashboard.
 - Nhấn phím **`q`** để dừng camera.
 
+### 2b. Hỏi AI về trang vở (Mốc M2 — luồng Chụp trang → Cổng riêng tư → LLM)
+1. Tạo file `ai/.env` (đã có trong `.gitignore`, **không commit**):
+   ```
+   GEMINI_API_KEY=<khóa của nhóm>
+   GEMINI_MODEL=gemini-2.5-flash
+   ```
+   Không có khóa thì robot vẫn chạy, câu trả lời ở chế độ offline.
+2. Chạy `python main_monitor.py` (có thể thêm `--question "Bài 3 con chưa hiểu"`), đưa trang vở vào khung, nhấn **`c`**.
+3. Ảnh qua cổng → tối ưu (Phúc) → gửi **thẳng** lên Gemini trong luồng nền (camera không đứng hình).
+   Câu trả lời in ra console; HUD hiện `AI: ok (3.1s)`. Robot chỉ gửi về backend **chữ và số**
+   (`POST /llm-log`: câu hỏi, câu trả lời, token, độ trễ chụp→phản hồi) — dashboard trang **AI & chi phí** hiển thị.
+4. Ảnh bị cổng chặn → không gửi đi đâu cả; robot ghi lý do chặn (sự kiện `CONG_RIENG_TU`, không kèm ảnh).
+
+Kiểm thử không cần khóa/mạng (giả lập Gemini và backend): `python test_llm_e2e.py`
+
 ### 3. Chạy thử nghiệm Prompt Socratic cho bài học
 ```bash
 python3 ai/prompts/llm_socratic.py

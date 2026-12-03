@@ -15,10 +15,12 @@ class BackendEventPublisher:
         self,
         backend_url: str = "http://127.0.0.1:8000/sensor-event",
         settings_url: str = "http://127.0.0.1:8000/api/v1/settings",
+        llm_log_url: str = "http://127.0.0.1:8000/llm-log",
         send_cooldown: float = 3.0,
     ):
         self.backend_url = backend_url
         self.settings_url = settings_url
+        self.llm_log_url = llm_log_url
         self.send_cooldown = send_cooldown
         # Tách bộ đếm thời gian gửi theo từng khóa sự kiện riêng để Tư thế & Tập trung không chặn nhau
         self.last_sent_by_key: dict[str, float] = {}
@@ -129,6 +131,36 @@ class BackendEventPublisher:
             if self._post_event(ev_type, detail_msg, cooldown_key=f"POSTURE:{ev_type}"):
                 any_sent = True
         return any_sent
+
+    def send_privacy_block(self, status_code: str, reason: str) -> bool:
+        """C3: ghi log lý do Cổng riêng tư chặn ảnh — chỉ văn bản, KHÔNG kèm ảnh."""
+        return self._post_event(
+            event_type="CONG_RIENG_TU",
+            detail_msg=f"[Privacy Gate] {status_code}: {reason}",
+            cooldown_key=f"GATE:{status_code}",
+        )
+
+    def send_llm_log(self, mode: str, question: str, llm_result: dict, latency_ms: int | None) -> bool:
+        """
+        D4/Q8: báo về backend 1 lượt hỏi LLM (câu hỏi, câu trả lời, token, độ trễ chụp→phản hồi).
+        Chỉ chữ và số — ảnh trang đã gửi thẳng lên LLM và không bao giờ tới backend.
+        """
+        payload = {
+            "mode": mode,
+            "question": question[:2000],
+            "answer": llm_result.get("answer", "")[:4000],
+            "status": llm_result.get("status", "error"),
+            "provider": llm_result.get("provider"),
+            "model": llm_result.get("model"),
+            "input_tokens": int(llm_result.get("input_tokens", 0)),
+            "output_tokens": int(llm_result.get("output_tokens", 0)),
+            "image_tokens": int(llm_result.get("image_tokens", 0)),
+            "latency_ms": latency_ms,
+        }
+        try:
+            return requests.post(self.llm_log_url, json=payload, timeout=2.0).status_code == 200
+        except Exception:
+            return False
 
     def send_attention_alert(self, state: str, detail_msg: str) -> bool:
         """

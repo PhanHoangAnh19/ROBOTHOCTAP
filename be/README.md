@@ -45,6 +45,8 @@ Không thêm lớp bọc JSON hoặc yêu cầu token vào chúng.
 | POST | `/ask-ai` | `{"question":"...","mode":"GIAI_TOAN"}` | `{"answer":"..."}` |
 | POST | `/sensor-event` | `{"event_type":"TU_THE_CO","detail":"..."}` | `{"status":"ok"}` |
 | GET | `/events` | Không có | `{"summary":{...},"events":[...]}` |
+| POST | `/llm-log` | Log 1 lượt LLM từ robot (xem mục Log LLM) | `{"status":"ok"}` |
+| GET | `/llm-logs?limit=50&offset=0` | Không có | `{"logs":[...]}` (mới nhất trước) |
 
 `question`, `event_type`, `detail` là chuỗi; `mode` mặc định `GIAI_TOAN`,
 giữ hỗ trợ chuỗi loại/chế độ lạ. `mode` lạ dùng prompt `THAC_MAC`,
@@ -81,8 +83,8 @@ Mỗi sự kiện chỉ có `id`, `timestamp` (`YYYY-MM-DD HH:MM:SS`), `event_ty
 | GET, PUT, DELETE | `/devices/{id}`, `/providers/{id}`, `/prompts/{id}` | Bearer access JWT |
 | POST, DELETE | `/devices/{id}/token` | Bearer access JWT |
 | POST | `/providers/{id}/test` | Bearer access JWT |
-| POST | `/sensor-event`, `/ask-ai` | Bearer token robot |
-| GET | `/events`, `/stats` | Bearer access JWT |
+| POST | `/sensor-event`, `/ask-ai`, `/llm-log` | Bearer token robot |
+| GET | `/events`, `/stats`, `/llm-logs` | Bearer access JWT |
 | GET, PUT | `/settings` | Bearer access JWT |
 
 Các API danh sách quản trị nhận `limit` (1–100, mặc định 50) và `offset` (≥0).
@@ -137,11 +139,33 @@ Khi không có khóa hoặc LLM lỗi, `/ask-ai` vẫn trả đúng câu offline
 Client chỉ gửi nội dung văn bản, retry có giới hạn cho lỗi mạng, 429 và 5xx;
 log số token, độ trễ và loại lỗi, không log câu hỏi/đáp án/khóa.
 
+## Log LLM (tuần 5 — D4, Q8)
+
+Bảng `llm_call_logs` lưu mỗi lượt gọi LLM, **chỉ văn bản và số**, theo hợp đồng ở
+`web-service/README.md` (trang "AI & chi phí" của dashboard tự dùng khi API có mặt).
+
+- **`call_source = 'server'`**: mỗi `/ask-ai` tự ghi 1 dòng. Token đọc từ `usage` / `usageMetadata`
+  mà LLM trả về; `latency_ms` = từ lúc nhận câu hỏi tới lúc có câu trả lời.
+  `status`: `ok`, `offline` (chưa cấu hình provider/khóa), `error` (gọi LLM thất bại).
+- **`call_source = 'edge'`**: robot gọi LLM vision **trực tiếp** với ảnh trang đã qua Privacy Gate
+  (kiến trúc mục 04: ảnh không bao giờ tới server), rồi `POST /llm-log`:
+
+```json
+{"mode":"DAY_HOC","question":"...","answer":"...","status":"ok","provider":"Gemini",
+ "model":"gemini-2.5-flash","input_tokens":420,"output_tokens":50,"image_tokens":258,"latency_ms":3120}
+```
+
+`latency_ms` của robot = từ lúc bấm chụp tới lúc có phản hồi (đo Q8). `cost_usd` để trống thì
+dashboard tự tính theo đơn giá. Loại sự kiện `CONG_RIENG_TU` (robot báo lý do cổng chặn ảnh, C3)
+có nhãn `Cổng Riêng Tư Chặn Ảnh`.
+
 ## Riêng tư và kiểm thử
 
 Tất cả schema sự kiện đặt `extra="forbid"`: các trường `image`, `base64`, `file`,
 `video` hay trường lạ đều trả 422. Không có endpoint upload ảnh, không dùng
 `UploadFile`, không có thao tác ghi media và không có cột lưu media.
+Các trường văn bản (`detail`, `question`, `answer`) cũng trả 422 nếu chứa `data:image`
+hoặc một chuỗi base64 liền ≥ 256 ký tự — chặn ảnh nhét vào trường chữ (Q11).
 
 Sau khi PostgreSQL healthy, chạy trong `be/`:
 
