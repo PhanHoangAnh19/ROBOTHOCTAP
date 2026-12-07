@@ -130,6 +130,17 @@ def test_gemini_sends_system_prompt_separately(monkeypatch):
     assert sent["contents"] == [{"role": "user", "parts": [{"text": "[Vở viết tay nhòe mực] Đọc giúp con"}]}]
 
 
+def test_gemini_joins_all_text_parts():
+    split = {"candidates": [{"content": {"parts": [
+        {"text": "Chào con. Con hỏi", "thoughtSignature": "abc"},
+        {"text": " một câu rất thú vị."},
+        {"text": "(suy nghĩ nội bộ)", "thought": True},
+    ]}}]}
+    assert ai_client.gemini_text(split) == "Chào con. Con hỏi một câu rất thú vị."
+    with pytest.raises(KeyError):
+        ai_client.gemini_text({"candidates": [{"content": {"parts": [{"thoughtSignature": "x"}]}}]})
+
+
 def test_usage_parsing_openai_and_gemini():
     assert ai_client._usage({"usage": {"prompt_tokens": 10, "completion_tokens": 4}}) == {"input": 10, "output": 4, "image": 0}
     gemini = {"usageMetadata": {"promptTokenCount": 300, "candidatesTokenCount": 50, "promptTokensDetails": [
