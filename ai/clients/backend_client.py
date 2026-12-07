@@ -140,3 +140,14 @@ class BackendEventPublisher:
             detail_msg=f"[MediaPipe AI] [{state}] {detail_msg}",
             cooldown_key=f"ATTENTION:{state}",
         )
+
+    def send_escalation(self) -> bool:
+        """
+        Báo ngầm về Backend khi phát hiện bé có dấu hiệu buồn/áp lực nặng cần người lớn hỗ trợ.
+        Tuyệt đối không gửi nguyên văn câu nói của bé để bảo vệ quyền riêng tư.
+        """
+        return self._post_event(
+            event_type="ESCALATION",
+            detail_msg="Cần phụ huynh/giáo viên quan tâm hỗ trợ",
+            cooldown_key="ESCALATION",
+        )
