@@ -1,4 +1,4 @@
-# Tầng nền tảng: gọi LLM văn bản, timeout/retry; chỉ log token và độ trễ.
+# Tầng nền tảng: gọi LLM văn bản, timeout/retry; trả kèm token để ghi log, không ghi nội dung.
 import json
 import time
 import urllib.error
@@ -14,6 +14,44 @@ class LLMError(Exception):
     pass
 
 
+class LLMNotConfigured(LLMError):
+    """Chưa có provider nào được cấu hình: coi là chế độ offline, không phải lỗi gọi."""
+
+
+class LLMResult(str):
+    """Câu trả lời LLM (dùng như chuỗi thường) kèm số liệu cho log LLM: provider, model, token."""
+
+    def __new__(cls, text, *, provider=None, model=None, input_tokens=0, output_tokens=0, image_tokens=0):
+        obj = super().__new__(cls, text)
+        obj.provider = provider
+        obj.model = model
+        obj.input_tokens = input_tokens
+        obj.output_tokens = output_tokens
+        obj.image_tokens = image_tokens
+        return obj
+
+
+def _int(value):
+    return value if isinstance(value, int) and value >= 0 else 0
+
+
+def _usage(body):
+    """Đọc token từ `usage` (OpenAI) hoặc `usageMetadata` (Gemini); thiếu thì trả 0."""
+    usage = body.get("usage", body.get("usageMetadata", {}))
+    if not isinstance(usage, dict):
+        return {"input": 0, "output": 0, "image": 0}
+    image = 0
+    details = usage.get("promptTokensDetails")
+    if isinstance(details, list):
+        image = sum(_int(item.get("tokenCount")) for item in details
+                    if isinstance(item, dict) and item.get("modality") == "IMAGE")
+    return {
+        "input": _int(usage.get("prompt_tokens", usage.get("promptTokenCount"))),
+        "output": _int(usage.get("completion_tokens", usage.get("candidatesTokenCount"))),
+        "image": image,
+    }
+
+
 def _request(url, data, headers):
     settings = get_settings()
     for attempt in range(settings.llm_retries + 1):
@@ -27,16 +65,7 @@ def _request(url, data, headers):
                 body = json.loads(result.read().decode("utf-8"))
             if not isinstance(body, dict):
                 raise ValueError("Phản hồi LLM phải là JSON object")
-            usage = body.get("usage", body.get("usageMetadata", {}))
-            if not isinstance(usage, dict):
-                usage = {}
-            token_counts = {
-                key: usage[key] for key in (
-                    "prompt_tokens", "completion_tokens", "total_tokens",
-                    "promptTokenCount", "candidatesTokenCount", "totalTokenCount",
-                ) if isinstance(usage.get(key), int)
-            }
-            logger.info("llm latency_ms=%.1f tokens=%s", (time.monotonic() - started) * 1000, token_counts)
+            logger.info("llm latency_ms=%.1f tokens=%s", (time.monotonic() - started) * 1000, _usage(body))
             return body
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
             logger.warning("llm attempt=%s latency_ms=%.1f error_type=%s",
@@ -56,22 +85,28 @@ def openai_completion(base_url, api_key, model, system_prompt, question):
         ]}, {"Authorization": f"Bearer {api_key}"},
     )
     try:
-        return result["choices"][0]["message"]["content"].strip()
+        text = result["choices"][0]["message"]["content"].strip()
     except (KeyError, IndexError, AttributeError, TypeError):
         raise LLMError("Phản hồi LLM không hợp lệ") from None
+    tokens = _usage(result)
+    return LLMResult(text, provider="OpenAI-compatible", model=model, input_tokens=tokens["input"],
+                     output_tokens=tokens["output"], image_tokens=tokens["image"])
 
 
 def gemini_completion(system_prompt, question):
     settings = get_settings()
     api_key = settings.gemini_api_key.get_secret_value()
     if not api_key:
-        raise LLMError("Chưa cấu hình Gemini")
+        raise LLMNotConfigured("Chưa cấu hình Gemini")
     result = _request(
         f"https://generativelanguage.googleapis.com/v1beta/models/{settings.gemini_model}:generateContent",
         {"contents": [{"parts": [{"text": f"{system_prompt} {question}"}]}]},
         {"x-goog-api-key": api_key},
     )
     try:
-        return result["candidates"][0]["content"]["parts"][0]["text"].strip()
+        text = result["candidates"][0]["content"]["parts"][0]["text"].strip()
     except (KeyError, IndexError, AttributeError, TypeError):
         raise LLMError("Phản hồi Gemini không hợp lệ") from None
+    tokens = _usage(result)
+    return LLMResult(text, provider="Gemini", model=settings.gemini_model, input_tokens=tokens["input"],
+                     output_tokens=tokens["output"], image_tokens=tokens["image"])

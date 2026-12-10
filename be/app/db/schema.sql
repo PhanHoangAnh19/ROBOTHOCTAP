@@ -51,6 +51,24 @@ CREATE TABLE IF NOT EXISTS app_settings (
     setting_key TEXT NOT NULL CONSTRAINT idx_app_settings_setting_key UNIQUE,
     setting_value JSONB NOT NULL
 );
+-- Log mỗi lượt gọi LLM (D4, Q8): chỉ văn bản và số; ảnh trang không bao giờ tới server.
+-- call_source: 'server' = backend gọi LLM văn bản qua /ask-ai; 'edge' = robot gọi LLM vision rồi báo về.
+CREATE TABLE IF NOT EXISTS llm_call_logs (
+    llm_log_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    occurred_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    call_source TEXT NOT NULL CONSTRAINT chk_llm_call_logs_source CHECK (call_source IN ('server', 'edge')),
+    learning_mode TEXT NOT NULL,
+    question_text TEXT NOT NULL,
+    answer_text TEXT NOT NULL,
+    call_status TEXT NOT NULL CONSTRAINT chk_llm_call_logs_status CHECK (call_status IN ('ok', 'offline', 'error')),
+    provider_name TEXT,
+    model_name TEXT,
+    input_tokens INTEGER NOT NULL DEFAULT 0 CONSTRAINT chk_llm_call_logs_input CHECK (input_tokens >= 0),
+    output_tokens INTEGER NOT NULL DEFAULT 0 CONSTRAINT chk_llm_call_logs_output CHECK (output_tokens >= 0),
+    image_tokens INTEGER NOT NULL DEFAULT 0 CONSTRAINT chk_llm_call_logs_image CHECK (image_tokens >= 0),
+    latency_ms INTEGER CONSTRAINT chk_llm_call_logs_latency CHECK (latency_ms >= 0),
+    cost_usd NUMERIC(12, 6) CONSTRAINT chk_llm_call_logs_cost CHECK (cost_usd >= 0)
+);
 INSERT INTO app_settings (setting_key, setting_value) VALUES ('posture_bad_threshold_seconds', '10'::jsonb) ON CONFLICT (setting_key) DO NOTHING;
 INSERT INTO app_settings (setting_key, setting_value) VALUES ('reminder_cooldown_seconds', '120'::jsonb) ON CONFLICT (setting_key) DO NOTHING;
 INSERT INTO app_settings (setting_key, setting_value) VALUES ('debounce_seconds', '2'::jsonb) ON CONFLICT (setting_key) DO NOTHING;
