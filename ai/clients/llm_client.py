@@ -100,7 +100,12 @@ class PageTutorClient:
                         continue
                     break
                 body = res.json()
-                text = body["candidates"][0]["content"]["parts"][0]["text"].strip()
+                # Ghép mọi mảnh văn bản (Gemini đôi khi tách câu trả lời thành nhiều parts), bỏ mảnh "suy nghĩ"
+                parts = body["candidates"][0]["content"]["parts"]
+                text = "".join(p["text"] for p in parts
+                               if isinstance(p, dict) and "text" in p and not p.get("thought")).strip()
+                if not text:
+                    raise KeyError("empty")
                 result.update(status="ok", answer=text,
                               llm_latency_ms=round((time.perf_counter() - started) * 1000), **_usage(body))
                 if not result["image_tokens"]:
