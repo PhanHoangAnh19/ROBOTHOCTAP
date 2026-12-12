@@ -106,6 +106,16 @@ def test_ok_reads_tokens_and_sends_image_only_to_llm():
     assert "key=" not in call["url"], "API key không được nằm trong URL"
 
 
+def test_answer_split_into_parts_is_joined():
+    body = json.loads(json.dumps(GEMINI_OK))
+    body["candidates"][0]["content"]["parts"] = [
+        {"text": "Chào con. Con hỏi", "thoughtSignature": "abc"}, {"text": " bài này hay lắm!"},
+        {"text": "(suy nghĩ nội bộ)", "thought": True}]
+    llm_client.requests.post = FakePost(FakeResponse(200, body))
+    res = make_tutor().ask_page(b"\xff\xd8jpeg", "?")
+    assert res["status"] == "ok" and res["answer"] == "Chào con. Con hỏi bài này hay lắm!", res
+
+
 def test_retry_then_ok_and_estimated_image_tokens_fallback():
     body = json.loads(json.dumps(GEMINI_OK))
     body["usageMetadata"].pop("promptTokensDetails")

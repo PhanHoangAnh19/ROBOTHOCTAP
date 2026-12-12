@@ -93,6 +93,16 @@ def openai_completion(base_url, api_key, model, system_prompt, question):
                      output_tokens=tokens["output"], image_tokens=tokens["image"])
 
 
+def gemini_text(body):
+    """Ghép mọi mảnh văn bản của câu trả lời Gemini (bỏ mảnh "suy nghĩ"); Gemini đôi khi tách
+    một câu trả lời thành nhiều parts, chỉ đọc parts[0] sẽ cắt cụt (vd "Chào con. Con hỏi")."""
+    parts = body["candidates"][0]["content"]["parts"]
+    text = "".join(p["text"] for p in parts if isinstance(p, dict) and "text" in p and not p.get("thought"))
+    if not text.strip():
+        raise KeyError("Gemini không trả văn bản")
+    return text.strip()
+
+
 def gemini_completion(system_prompt, question):
     settings = get_settings()
     api_key = settings.gemini_api_key.get_secret_value()
@@ -100,11 +110,14 @@ def gemini_completion(system_prompt, question):
         raise LLMNotConfigured("Chưa cấu hình Gemini")
     result = _request(
         f"https://generativelanguage.googleapis.com/v1beta/models/{settings.gemini_model}:generateContent",
-        {"contents": [{"parts": [{"text": f"{system_prompt} {question}"}]}]},
+        # Prompt hệ thống đi riêng qua systemInstruction: nếu ghép chung một chuỗi với câu hỏi,
+        # prompt dài (có ví dụ mẫu) khiến model tưởng câu hỏi là một phần ví dụ và bỏ qua nó.
+        {"systemInstruction": {"parts": [{"text": system_prompt}]},
+         "contents": [{"role": "user", "parts": [{"text": question}]}]},
         {"x-goog-api-key": api_key},
     )
     try:
-        text = result["candidates"][0]["content"]["parts"][0]["text"].strip()
+        text = gemini_text(result)
     except (KeyError, IndexError, AttributeError, TypeError):
         raise LLMError("Phản hồi Gemini không hợp lệ") from None
     tokens = _usage(result)

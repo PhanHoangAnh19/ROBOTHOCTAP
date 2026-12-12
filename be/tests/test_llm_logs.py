@@ -3,6 +3,7 @@ import base64
 import os
 
 import pytest
+from pydantic import SecretStr
 
 from app.platform import ai_client
 
@@ -111,6 +112,33 @@ def test_v1_llm_log_requires_device_and_admin(client, db, admin):
     token = client.post(f"/api/v1/devices/{device_id}/token", headers=headers).json()["token"]
     assert client.post("/api/v1/llm-log", headers={"Authorization": "Bearer " + token}, json=EDGE_LOG).status_code == 200
     assert client.get("/api/v1/llm-logs", headers=headers).json()["logs"][0]["question"] == EDGE_LOG["question"]
+
+
+def test_gemini_sends_system_prompt_separately(monkeypatch):
+    sent = {}
+
+    def fake_request(url, data, headers):
+        sent.update(data)
+        return {"candidates": [{"content": {"parts": [{"text": "Con thử nghĩ xem nhé."}]}}],
+                "usageMetadata": {"promptTokenCount": 300, "candidatesTokenCount": 20}}
+
+    monkeypatch.setattr(ai_client.get_settings(), "gemini_api_key", SecretStr("test-key"))
+    monkeypatch.setattr(ai_client, "_request", fake_request)
+    result = ai_client.gemini_completion("Bạn là Robot gia sư.", "[Vở viết tay nhòe mực] Đọc giúp con")
+    assert result == "Con thử nghĩ xem nhé." and result.input_tokens == 300
+    assert sent["systemInstruction"] == {"parts": [{"text": "Bạn là Robot gia sư."}]}
+    assert sent["contents"] == [{"role": "user", "parts": [{"text": "[Vở viết tay nhòe mực] Đọc giúp con"}]}]
+
+
+def test_gemini_joins_all_text_parts():
+    split = {"candidates": [{"content": {"parts": [
+        {"text": "Chào con. Con hỏi", "thoughtSignature": "abc"},
+        {"text": " một câu rất thú vị."},
+        {"text": "(suy nghĩ nội bộ)", "thought": True},
+    ]}}]}
+    assert ai_client.gemini_text(split) == "Chào con. Con hỏi một câu rất thú vị."
+    with pytest.raises(KeyError):
+        ai_client.gemini_text({"candidates": [{"content": {"parts": [{"thoughtSignature": "x"}]}}]})
 
 
 def test_usage_parsing_openai_and_gemini():
