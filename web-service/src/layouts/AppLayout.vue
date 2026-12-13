@@ -1,25 +1,38 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
-import { useRoute } from 'vue-router'
-import { BookOpen, Bot, ClipboardList, LayoutDashboard, Menu, Users, X } from 'lucide-vue-next'
+import { useRoute, useRouter } from 'vue-router'
+import { BookOpen, Bot, ClipboardList, LayoutDashboard, LogOut, Menu, Users, X } from 'lucide-vue-next'
 import { STUDENTS, needsAttention } from '@/data/mock'
+import { ROLE_LABEL, type Role } from '@/api/auth'
+import { auth, canAccess, logout } from '@/stores/auth'
 import { ui } from '@/stores/ui'
 import { useRobotEvents } from '@/stores/robot'
 import LessonDialog from '@/components/LessonDialog.vue'
 
 const route = useRoute()
+const router = useRouter()
 const { state } = useRobotEvents()
 
 const attentionCount = computed(() => STUDENTS.filter(needsAttention).length)
 const pendingHomework = computed(() => STUDENTS.filter((s) => s.homeworkDone < s.homeworkTotal).length)
 
-const nav = computed(() => [
-  { to: '/', label: 'Tổng quan lớp', icon: LayoutDashboard },
-  { to: '/hoc-sinh', label: 'Học sinh', icon: Users, badge: attentionCount.value },
-  { to: '/bai-hoc', label: 'Nội dung bài học', icon: BookOpen },
-  { to: '/bai-tap', label: 'Bài tập', icon: ClipboardList, badge: pendingHomework.value },
-  { to: '/ai-chi-phi', label: 'AI & Chi phí', icon: Bot },
-])
+const STAFF: readonly Role[] = ['admin', 'giao_vien']
+
+// Mục menu theo vai trò: phụ huynh chỉ thấy Tổng quan và Học sinh (khớp meta.roles trong router.ts).
+const nav = computed(() =>
+  [
+    { to: '/', label: 'Tổng quan lớp', icon: LayoutDashboard },
+    { to: '/hoc-sinh', label: 'Học sinh', icon: Users, badge: attentionCount.value },
+    { to: '/bai-hoc', label: 'Nội dung bài học', icon: BookOpen, roles: STAFF },
+    { to: '/bai-tap', label: 'Bài tập', icon: ClipboardList, badge: pendingHomework.value, roles: STAFF },
+    { to: '/ai-chi-phi', label: 'AI & Chi phí', icon: Bot, roles: STAFF },
+  ].filter((item) => canAccess(item.roles)),
+)
+
+async function onLogout() {
+  await logout()
+  await router.replace({ name: 'login' })
+}
 
 function isActive(to: string) {
   return to === '/' ? route.path === '/' : route.path.startsWith(to)
@@ -94,6 +107,20 @@ watch(() => route.fullPath, () => (ui.sidebarOpen = false))
           <span>{{ state.online ? 'Đã kết nối backend' : 'Chưa kết nối backend' }}</span>
         </div>
         <p v-if="!state.online && state.loaded" class="mt-1 text-slate-500">Đang hiển thị dữ liệu mẫu</p>
+      </div>
+
+      <!-- Người đang đăng nhập + đăng xuất -->
+      <div class="flex items-center gap-3 border-t border-white/10 px-5 py-4">
+        <div class="grid size-8 shrink-0 place-items-center rounded-full bg-brand-600 text-sm font-semibold uppercase text-white">
+          {{ auth.username.charAt(0) || '?' }}
+        </div>
+        <div class="min-w-0 flex-1 text-xs">
+          <p class="truncate font-medium text-white">{{ auth.username }}</p>
+          <p class="text-slate-500">{{ auth.role ? ROLE_LABEL[auth.role] : '' }}</p>
+        </div>
+        <button class="rounded-lg p-1.5 hover:bg-sidebar-hover hover:text-white" aria-label="Đăng xuất" title="Đăng xuất" @click="onLogout">
+          <LogOut class="size-4" />
+        </button>
       </div>
     </aside>
 
