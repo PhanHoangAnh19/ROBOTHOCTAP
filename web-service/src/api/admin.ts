@@ -1,0 +1,78 @@
+// API quản trị (chỉ admin): robot (/api/v1/devices) và nhà cung cấp AI (/api/v1/providers).
+// Mọi lời gọi đi qua apiFetch: tự gắn token, gặp 401 thì refresh 1 lần.
+import { apiFetch } from '@/stores/auth'
+
+export interface Device {
+  id: number
+  name: string
+  description: string
+  is_active: boolean
+  created_at: string
+}
+
+export interface DevicePayload {
+  name: string
+  description: string
+  is_active: boolean
+}
+
+export interface Provider {
+  id: number
+  name: string
+  base_url: string
+  model: string
+  is_active: boolean
+  config: Record<string, unknown>
+}
+
+export interface ProviderPayload {
+  name: string
+  base_url: string
+  model: string
+  /** Bắt buộc mỗi lần lưu: backend không bao giờ trả khóa cũ về */
+  api_key: string
+  is_active: boolean
+}
+
+export class AdminApiError extends Error {}
+
+const STATUS_MESSAGE: Record<number, string> = {
+  401: 'Phiên đăng nhập đã hết, vui lòng đăng nhập lại',
+  403: 'Tài khoản của bạn không có quyền quản trị',
+  404: 'Không tìm thấy bản ghi (có thể đã bị xóa)',
+  409: 'Bị trùng hoặc vi phạm ràng buộc — chỉ được bật 1 nhà cung cấp AI cùng lúc',
+  502: 'Không kết nối được nhà cung cấp AI — kiểm tra URL, model và khóa API',
+  503: 'Máy chủ chưa sẵn sàng, thử lại sau ít phút',
+}
+
+async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+  let res: Response
+  try {
+    res = await apiFetch(url, {
+      method,
+      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    throw new AdminApiError('Không kết nối được máy chủ. Kiểm tra backend đã bật chưa.')
+  }
+  if (res.ok) return res.json() as Promise<T>
+  if (res.status === 422) throw new AdminApiError('Dữ liệu chưa hợp lệ — kiểm tra lại các ô (URL phải bắt đầu bằng http:// hoặc https://)')
+  throw new AdminApiError(STATUS_MESSAGE[res.status] ?? `Có lỗi xảy ra (mã ${res.status})`)
+}
+
+export const listDevices = () => request<Device[]>('GET', '/api/v1/devices?limit=100')
+export const createDevice = (data: DevicePayload) => request<Device>('POST', '/api/v1/devices', data)
+export const updateDevice = (id: number, data: DevicePayload) => request<Device>('PUT', `/api/v1/devices/${id}`, data)
+export const deleteDevice = (id: number) => request('DELETE', `/api/v1/devices/${id}`)
+export const issueDeviceToken = (id: number) =>
+  request<{ device_id: number; token: string }>('POST', `/api/v1/devices/${id}/token`)
+export const revokeDeviceToken = (id: number) => request('DELETE', `/api/v1/devices/${id}/token`)
+
+export const listProviders = () => request<Provider[]>('GET', '/api/v1/providers?limit=100')
+export const createProvider = (data: ProviderPayload) =>
+  request<Provider>('POST', '/api/v1/providers', { ...data, config: {} })
+export const updateProvider = (id: number, data: ProviderPayload, config: Record<string, unknown>) =>
+  request<Provider>('PUT', `/api/v1/providers/${id}`, { ...data, config })
+export const deleteProvider = (id: number) => request('DELETE', `/api/v1/providers/${id}`)
+export const testProvider = (id: number) => request<{ status: string }>('POST', `/api/v1/providers/${id}/test`)

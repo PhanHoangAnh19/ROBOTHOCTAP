@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { BookOpen, Bot, ClipboardList, LayoutDashboard, LogOut, Menu, Users, X } from 'lucide-vue-next'
+import { BookOpen, Bot, ClipboardList, LayoutDashboard, LogOut, Menu, ShieldCheck, Users, X } from 'lucide-vue-next'
 import { STUDENTS, needsAttention } from '@/data/mock'
 import { ROLE_LABEL, type Role } from '@/api/auth'
 import { auth, canAccess, logout } from '@/stores/auth'
@@ -17,6 +17,7 @@ const attentionCount = computed(() => STUDENTS.filter(needsAttention).length)
 const pendingHomework = computed(() => STUDENTS.filter((s) => s.homeworkDone < s.homeworkTotal).length)
 
 const STAFF: readonly Role[] = ['admin', 'giao_vien']
+const ADMIN: readonly Role[] = ['admin']
 
 // Mục menu theo vai trò: phụ huynh chỉ thấy Tổng quan và Học sinh (khớp meta.roles trong router.ts).
 const nav = computed(() =>
@@ -26,6 +27,7 @@ const nav = computed(() =>
     { to: '/bai-hoc', label: 'Nội dung bài học', icon: BookOpen, roles: STAFF },
     { to: '/bai-tap', label: 'Bài tập', icon: ClipboardList, badge: pendingHomework.value, roles: STAFF },
     { to: '/ai-chi-phi', label: 'AI & Chi phí', icon: Bot, roles: STAFF },
+    { to: '/quan-tri', label: 'Quản trị', icon: ShieldCheck, roles: ADMIN },
   ].filter((item) => canAccess(item.roles)),
 )
 
