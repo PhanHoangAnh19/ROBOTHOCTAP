@@ -13,6 +13,15 @@ CREATE TABLE IF NOT EXISTS admin_accounts (
     hashed_password TEXT NOT NULL,
     is_active BOOLEAN NOT NULL DEFAULT TRUE
 );
+-- Vai trò tài khoản (E5). Tài khoản đã có trước khi thêm cột tự nhận 'admin' nên không ai mất quyền.
+ALTER TABLE admin_accounts ADD COLUMN IF NOT EXISTS account_role TEXT NOT NULL DEFAULT 'admin';
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_admin_accounts_role') THEN
+        ALTER TABLE admin_accounts ADD CONSTRAINT chk_admin_accounts_role
+            CHECK (account_role IN ('admin', 'giao_vien', 'phu_huynh'));
+    END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS admin_login_sessions (
     session_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     account_id BIGINT NOT NULL CONSTRAINT fk_admin_login_sessions_admin_accounts

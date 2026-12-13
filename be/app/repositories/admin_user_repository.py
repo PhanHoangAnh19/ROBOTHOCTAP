@@ -1,15 +1,17 @@
 # Tầng repository: lưu tài khoản và phiên đăng nhập quản trị bằng SQL.
 def find_by_username(connection, username):
     return connection.execute(
-        "SELECT account_id, login_name, hashed_password, is_active FROM admin_accounts WHERE login_name = %s",
+        "SELECT account_id, login_name, hashed_password, is_active, account_role AS role "
+        "FROM admin_accounts WHERE login_name = %s",
         (username,),
     ).fetchone()
 
 
-def insert(connection, username, hashed_password):
+def insert(connection, username, hashed_password, role="admin"):
     return connection.execute(
-        "INSERT INTO admin_accounts (login_name, hashed_password) VALUES (%s, %s) RETURNING account_id",
-        (username, hashed_password),
+        "INSERT INTO admin_accounts (login_name, hashed_password, account_role) VALUES (%s, %s, %s) "
+        "RETURNING account_id",
+        (username, hashed_password, role),
     ).fetchone()["account_id"]
 
 
@@ -24,7 +26,7 @@ def create_session(connection, account_id, refresh_token_digest, expires_at):
 def session(connection, session_id):
     return connection.execute(
         "SELECT s.session_id, s.account_id, s.refresh_token_digest, s.expires_at, s.is_revoked, "
-        "a.login_name, a.is_active FROM admin_login_sessions s "
+        "a.login_name, a.is_active, a.account_role AS role FROM admin_login_sessions s "
         "JOIN admin_accounts a ON a.account_id = s.account_id WHERE s.session_id = %s",
         (session_id,),
     ).fetchone()

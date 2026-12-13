@@ -1,12 +1,12 @@
 # Tầng route: CRUD thiết bị và quản lý token robot dành cho admin.
 from fastapi import APIRouter, Depends
 
-from app.api.dependencies import Connection, Page, get_current_admin
+from app.api.dependencies import Connection, Page, require_roles
 from app.common.response import response
 from app.schemas.devices import DevicePayload, DeviceResponse, DeviceTokenResponse
 from app.services import device_service
 
-router = APIRouter(prefix="/devices", tags=["devices"], dependencies=[Depends(get_current_admin)])
+router = APIRouter(prefix="/devices", tags=["devices"], dependencies=[Depends(require_roles("admin"))])
 
 
 @router.get("", response_model=list[DeviceResponse])

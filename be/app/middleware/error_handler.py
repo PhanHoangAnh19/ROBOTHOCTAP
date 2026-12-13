@@ -6,7 +6,7 @@ from psycopg_pool import PoolTimeout
 from app.common.exceptions import BusinessError
 from app.common.response import response
 
-STATUS = {"not_found": 404, "unauthorized": 401, "conflict": 409,
+STATUS = {"not_found": 404, "unauthorized": 401, "forbidden": 403, "conflict": 409,
           "invalid": 400, "unavailable": 503, "upstream": 502}
 
 
