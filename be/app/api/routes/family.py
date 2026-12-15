@@ -1,0 +1,94 @@
+# Tầng route: phụ huynh quản lý hồ sơ con / ghép robot / vào lớp; giáo viên quản lý lớp; xem hoạt động theo phạm vi.
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query
+
+from app.api.dependencies import Connection, require_roles
+from app.common.response import response
+from app.schemas.family import (
+    ClassPayload, ClassResponse, JoinPayload, PairPayload, StatusResponse,
+    StudentEventsResponse, StudentPayload, StudentResponse,
+)
+from app.services import family_service as service
+
+students_router = APIRouter(prefix="/students", tags=["family"])
+classes_router = APIRouter(prefix="/classes", tags=["family"])
+events_router = APIRouter(tags=["family"])
+
+Anyone = Annotated[dict, Depends(require_roles("admin", "giao_vien", "phu_huynh"))]
+Parent = Annotated[dict, Depends(require_roles("phu_huynh"))]
+Staff = Annotated[dict, Depends(require_roles("admin", "giao_vien"))]
+
+
+# ── Hồ sơ con ───────────────────────────────────────────────────────────────
+@students_router.get("", response_model=list[StudentResponse])
+def list_students(connection: Connection, session: Anyone):
+    return response(service.list_students(connection, session))
+
+
+@students_router.post("", response_model=StudentResponse)
+def create_student(payload: StudentPayload, connection: Connection, session: Parent):
+    return response(service.create_student(connection, session, payload.model_dump()))
+
+
+@students_router.put("/{student_id}", response_model=StudentResponse)
+def update_student(student_id: int, payload: StudentPayload, connection: Connection, session: Parent):
+    return response(service.update_student(connection, session, student_id, payload.model_dump()))
+
+
+@students_router.delete("/{student_id}", response_model=StatusResponse)
+def delete_student(student_id: int, connection: Connection, session: Parent):
+    return response(service.delete_student(connection, session, student_id))
+
+
+@students_router.post("/{student_id}/robot", response_model=StudentResponse)
+def link_robot(student_id: int, payload: PairPayload, connection: Connection, session: Parent):
+    return response(service.link_robot(connection, session, student_id, payload.pair_code))
+
+
+@students_router.delete("/{student_id}/robot", response_model=StudentResponse)
+def unlink_robot(student_id: int, connection: Connection, session: Parent):
+    return response(service.unlink_robot(connection, session, student_id))
+
+
+@students_router.post("/{student_id}/classes", response_model=StudentResponse)
+def join_class(student_id: int, payload: JoinPayload, connection: Connection, session: Parent):
+    return response(service.join_class(connection, session, student_id, payload.join_code))
+
+
+@students_router.delete("/{student_id}/classes/{class_id}", response_model=StatusResponse)
+def leave_class(student_id: int, class_id: int, connection: Connection, session: Anyone):
+    return response(service.leave_class(connection, session, student_id, class_id))
+
+
+# ── Lớp học ────────────────────────────────────────────────────────────────
+@classes_router.get("", response_model=list[ClassResponse])
+def list_classes(connection: Connection, session: Staff):
+    return response(service.list_classes(connection, session))
+
+
+@classes_router.post("", response_model=ClassResponse)
+def create_class(payload: ClassPayload, connection: Connection, session: Staff):
+    return response(service.create_class(connection, session, payload.model_dump()))
+
+
+@classes_router.delete("/{class_id}", response_model=StatusResponse)
+def delete_class(class_id: int, connection: Connection, session: Staff):
+    return response(service.delete_class(connection, session, class_id))
+
+
+@classes_router.post("/{class_id}/code", response_model=ClassResponse)
+def new_class_code(class_id: int, connection: Connection, session: Staff):
+    return response(service.new_class_code(connection, session, class_id))
+
+
+@classes_router.get("/{class_id}/students", response_model=list[StudentResponse])
+def class_students(class_id: int, connection: Connection, session: Staff):
+    return response(service.class_students(connection, session, class_id))
+
+
+# ── Hoạt động của các bé trong phạm vi ─────────────────────────────────────
+@events_router.get("/student-events", response_model=StudentEventsResponse)
+def student_events(connection: Connection, session: Anyone,
+                   student_id: int | None = None, limit: int = Query(50, ge=1, le=200)):
+    return response(service.student_events(connection, session, student_id, limit))

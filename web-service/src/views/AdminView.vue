@@ -375,6 +375,9 @@ onMounted(async () => {
         <h2 class="flex items-center gap-2 font-semibold"><Bot class="size-4 text-brand-600" /> Robot</h2>
         <button class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" aria-label="Tải lại danh sách robot" @click="loadDevices"><RefreshCw class="size-4" /></button>
       </div>
+      <p class="mt-1 text-xs text-slate-500">
+        Dán nhãn <b>mã ghép</b> lên robot khi giao cho gia đình: phụ huynh nhập mã này ở trang "Con của tôi" để ghép robot với con.
+      </p>
 
       <form class="mt-4 flex flex-wrap gap-2" @submit.prevent="addDevice">
         <input v-model="deviceForm.name" placeholder="Tên robot (vd Robot bàn 1)" aria-label="Tên robot"
@@ -406,12 +409,14 @@ onMounted(async () => {
       <div class="mt-4 hidden overflow-x-auto sm:block">
         <table class="w-full text-sm">
           <thead class="text-left text-xs uppercase tracking-wide text-slate-500">
-            <tr><th class="py-2 pr-3">Tên</th><th class="py-2 pr-3">Mô tả</th><th class="py-2 pr-3">Trạng thái</th><th class="py-2 pr-3">Ngày tạo</th><th class="py-2 text-right">Thao tác</th></tr>
+            <tr><th class="py-2 pr-3">Tên</th><th class="py-2 pr-3">Mô tả</th><th class="py-2 pr-3">Mã ghép</th><th class="py-2 pr-3">Đang dùng</th><th class="py-2 pr-3">Trạng thái</th><th class="py-2 pr-3">Ngày tạo</th><th class="py-2 text-right">Thao tác</th></tr>
           </thead>
           <tbody class="divide-y divide-slate-100">
             <tr v-for="d in devices" :key="d.id" :data-device="d.name">
               <td class="py-2.5 pr-3 font-medium">{{ d.name }}</td>
               <td class="py-2.5 pr-3 text-slate-500">{{ d.description || '—' }}</td>
+              <td class="py-2.5 pr-3 font-mono text-xs tracking-wider" data-pair-code>{{ d.pair_code || '—' }}</td>
+              <td class="py-2.5 pr-3 text-slate-500">{{ d.student_nickname || 'Chưa ghép' }}</td>
               <td class="py-2.5 pr-3">
                 <button :disabled="deviceBusy" :aria-label="d.is_active ? 'Tắt robot' : 'Bật robot'" @click="toggleDevice(d)"
                   :class="d.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'"
@@ -424,7 +429,7 @@ onMounted(async () => {
                 <button :disabled="deviceBusy" aria-label="Xóa robot" class="rounded-lg p-1 text-rose-600 hover:bg-rose-50" @click="removeDevice(d)"><Trash2 class="size-4" /></button>
               </td>
             </tr>
-            <tr v-if="!devices.length"><td colspan="5" class="py-6 text-center text-slate-400">{{ loading ? 'Đang tải...' : 'Chưa có robot nào' }}</td></tr>
+            <tr v-if="!devices.length"><td colspan="7" class="py-6 text-center text-slate-400">{{ loading ? 'Đang tải...' : 'Chưa có robot nào' }}</td></tr>
           </tbody>
         </table>
       </div>
@@ -438,6 +443,7 @@ onMounted(async () => {
               class="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium">{{ d.is_active ? 'Đang bật' : 'Đã tắt' }}</button>
           </div>
           <p class="mt-0.5 text-xs text-slate-500">{{ d.description || 'Không có mô tả' }} · tạo {{ fmtDate(d.created_at) }}</p>
+          <p class="mt-1 text-xs text-slate-600">Mã ghép <span class="font-mono tracking-wider">{{ d.pair_code || '—' }}</span> · {{ d.student_nickname ? 'bé ' + d.student_nickname : 'chưa ghép' }}</p>
           <div class="mt-2 flex flex-wrap gap-2">
             <button :disabled="deviceBusy" class="inline-flex items-center gap-1 rounded-lg border border-brand-200 px-3 py-1.5 text-sm font-medium text-brand-700" @click="issueToken(d)"><KeyRound class="size-4" /> Cấp token</button>
             <button :disabled="deviceBusy" class="rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-600" @click="revokeToken(d)">Thu hồi token</button>

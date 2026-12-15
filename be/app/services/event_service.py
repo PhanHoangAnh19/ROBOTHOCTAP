@@ -18,7 +18,7 @@ CATEGORIES = {
 }
 
 
-def ask(connection, question, mode):
+def ask(connection, question, mode, robot_id=None):
     category, system_prompt = prompt_service.resolve(connection, mode)
     started = time.monotonic()
     try:
@@ -32,7 +32,7 @@ def ask(connection, question, mode):
     if answer is None:
         answer = (f"[Chế độ Offline] Đã nhận câu hỏi '{question}'. "
                   "(Kiểm tra lại API Key để AI trả lời thực tế).")
-    repository.insert(connection, mode, category, f"Hỏi: {question} ➔ Đáp: {answer}", 5)
+    repository.insert(connection, mode, category, f"Hỏi: {question} ➔ Đáp: {answer}", 5, robot_id)
     llm_log_repository.insert(
         connection, "server", mode, question, str(answer), status,
         provider=getattr(answer, "provider", None), model=getattr(answer, "model", None),
@@ -42,9 +42,9 @@ def ask(connection, question, mode):
     return {"answer": answer}
 
 
-def receive(connection, event_type, detail):
+def receive(connection, event_type, detail, robot_id=None):
     category = CATEGORIES.get(event_type, "Cảnh báo Hệ Thống")
-    repository.insert(connection, event_type, category, detail)
+    repository.insert(connection, event_type, category, detail, robot_id=robot_id)
     return {"status": "ok"}
 
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { BookOpen, Bot, ClipboardList, LayoutDashboard, LogOut, Menu, ShieldCheck, Users, X } from 'lucide-vue-next'
+import { BookOpen, Bot, ClipboardList, GraduationCap, Heart, LayoutDashboard, LogOut, Menu, ShieldCheck, Users, X } from 'lucide-vue-next'
 import { STUDENTS, needsAttention } from '@/data/mock'
 import { ROLE_LABEL, type Role } from '@/api/auth'
 import { auth, canAccess, logout } from '@/stores/auth'
@@ -18,12 +18,16 @@ const pendingHomework = computed(() => STUDENTS.filter((s) => s.homeworkDone < s
 
 const STAFF: readonly Role[] = ['admin', 'giao_vien']
 const ADMIN: readonly Role[] = ['admin']
+const PARENT: readonly Role[] = ['phu_huynh']
+const isStaff = computed(() => canAccess(STAFF))
 
-// Mục menu theo vai trò: phụ huynh chỉ thấy Tổng quan và Học sinh (khớp meta.roles trong router.ts).
+// Mục menu theo vai trò (khớp meta.roles trong router.ts): phụ huynh chỉ thấy "Con của tôi".
 const nav = computed(() =>
   [
-    { to: '/', label: 'Tổng quan lớp', icon: LayoutDashboard },
-    { to: '/hoc-sinh', label: 'Học sinh', icon: Users, badge: attentionCount.value },
+    { to: '/con-cua-toi', label: 'Con của tôi', icon: Heart, roles: PARENT },
+    { to: '/', label: 'Tổng quan lớp', icon: LayoutDashboard, roles: STAFF },
+    { to: '/lop-hoc', label: 'Lớp của tôi', icon: GraduationCap, roles: STAFF },
+    { to: '/hoc-sinh', label: 'Học sinh', icon: Users, badge: attentionCount.value, roles: STAFF },
     { to: '/bai-hoc', label: 'Nội dung bài học', icon: BookOpen, roles: STAFF },
     { to: '/bai-tap', label: 'Bài tập', icon: ClipboardList, badge: pendingHomework.value, roles: STAFF },
     { to: '/ai-chi-phi', label: 'AI & Chi phí', icon: Bot, roles: STAFF },
@@ -84,8 +88,8 @@ watch(() => route.fullPath, () => (ui.sidebarOpen = false))
         </RouterLink>
       </nav>
 
-      <p class="mt-6 px-6 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Của tôi</p>
-      <div class="mt-2 space-y-0.5 px-3 text-sm">
+      <p v-if="isStaff" class="mt-6 px-6 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Của tôi</p>
+      <div v-if="isStaff" class="mt-2 space-y-0.5 px-3 text-sm">
         <button
           :class="ui.classFilter === 'all' ? 'bg-sidebar-hover text-white' : 'hover:bg-sidebar-hover'"
           class="flex w-full items-center justify-between rounded-lg px-3 py-2"
@@ -108,7 +112,7 @@ watch(() => route.fullPath, () => (ui.sidebarOpen = false))
           <span :class="state.online ? 'bg-emerald-400' : 'bg-slate-500'" class="size-2 rounded-full" />
           <span>{{ state.online ? 'Đã kết nối backend' : 'Chưa kết nối backend' }}</span>
         </div>
-        <p v-if="!state.online && state.loaded" class="mt-1 text-slate-500">Đang hiển thị dữ liệu mẫu</p>
+        <p v-if="isStaff && !state.online && state.loaded" class="mt-1 text-slate-500">Đang hiển thị dữ liệu mẫu</p>
       </div>
 
       <!-- Người đang đăng nhập + đăng xuất -->

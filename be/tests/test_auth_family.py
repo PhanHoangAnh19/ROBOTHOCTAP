@@ -1,0 +1,104 @@
+# Tầng kiểm thử: phụ huynh gắn con (biệt danh) với robot bằng mã ghép, vào lớp bằng mã lớp;
+# giáo viên chỉ thấy bé trong lớp mình; sự kiện robot gửi bằng token được gắn đúng bé.
+import secrets
+
+from app.services.auth_service import seed_admin
+
+
+def login_as(client, db, role):
+    username = f"{role}_" + secrets.token_hex(6)
+    password = secrets.token_urlsafe(16)
+    seed_admin(db, username, password, role)
+    tokens = client.post("/api/v1/auth/login", json={"username": username, "password": password}).json()
+    return {"Authorization": "Bearer " + tokens["access_token"]}
+
+
+def make_robot(client, admin_headers):
+    robot = client.post("/api/v1/devices", headers=admin_headers, json={"name": "Robot " + secrets.token_hex(3)}).json()
+    token = client.post(f"/api/v1/devices/{robot['id']}/token", headers=admin_headers).json()["token"]
+    return robot, {"Authorization": "Bearer " + token}
+
+
+def test_parent_creates_child_pairs_robot_and_joins_class(client, db, admin):
+    admin_h, _ = admin
+    parent, other_parent = login_as(client, db, "phu_huynh"), login_as(client, db, "phu_huynh")
+    teacher, other_teacher = login_as(client, db, "giao_vien"), login_as(client, db, "giao_vien")
+
+    # Hồ sơ con: chỉ biệt danh + khối lớp, cấm trường lạ (vd tên thật / ảnh)
+    assert client.post("/api/v1/students", headers=parent, json={"nickname": "Bin", "grade": 3, "photo": "x"}).status_code == 422
+    assert client.post("/api/v1/students", headers=parent, json={"nickname": "Bin", "grade": 6}).status_code == 422
+    assert client.post("/api/v1/students", headers=teacher, json={"nickname": "Bin", "grade": 3}).status_code == 403
+    child = client.post("/api/v1/students", headers=parent, json={"nickname": " Bin ", "grade": 3}).json()
+    assert child["nickname"] == "Bin" and child["robot"] is None and child["classes"] == []
+
+    # Phụ huynh khác không thấy / không sửa được (404, không lộ sự tồn tại)
+    assert client.get("/api/v1/students", headers=other_parent).json() == []
+    assert client.put(f"/api/v1/students/{child['id']}", headers=other_parent,
+                      json={"nickname": "X", "grade": 1}).status_code == 404
+
+    # Ghép robot bằng mã ghép (admin thấy mã ở danh sách robot), không phân biệt hoa thường / gạch nối
+    robot, robot_h = make_robot(client, admin_h)
+    code = client.get(f"/api/v1/devices/{robot['id']}", headers=admin_h).json()["pair_code"]
+    assert len(code) == 8
+    assert client.post(f"/api/v1/students/{child['id']}/robot", headers=parent,
+                       json={"pair_code": "ZZZZ0000"}).status_code == 400
+    linked = client.post(f"/api/v1/students/{child['id']}/robot", headers=parent,
+                         json={"pair_code": code[:4].lower() + "-" + code[4:]}).json()
+    assert linked["robot"]["id"] == robot["id"]
+    assert client.get(f"/api/v1/devices/{robot['id']}", headers=admin_h).json()["student_nickname"] == "Bin"
+
+    # Robot đã ghép với bé khác -> 409
+    other_child = client.post("/api/v1/students", headers=other_parent, json={"nickname": "Na", "grade": 2}).json()
+    assert client.post(f"/api/v1/students/{other_child['id']}/robot", headers=other_parent,
+                       json={"pair_code": code}).status_code == 409
+
+    # Giáo viên tạo lớp, phụ huynh dùng mã lớp cho con vào lớp
+    klass = client.post("/api/v1/classes", headers=teacher, json={"name": "3A"}).json()
+    assert len(klass["join_code"]) == 6 and klass["student_count"] == 0
+    assert client.post("/api/v1/classes", headers=parent, json={"name": "3A"}).status_code == 403
+    assert client.get("/api/v1/students", headers=teacher).json() == []
+    assert client.post(f"/api/v1/students/{child['id']}/classes", headers=parent,
+                       json={"join_code": "NOPE99"}).status_code == 400
+    joined = client.post(f"/api/v1/students/{child['id']}/classes", headers=parent,
+                         json={"join_code": klass["join_code"].lower()}).json()
+    assert joined["classes"] == [{"id": klass["id"], "name": "3A"}]
+
+    # Giáo viên chỉ thấy bé trong lớp mình; giáo viên khác không thấy, không mở được lớp
+    assert [s["nickname"] for s in client.get("/api/v1/students", headers=teacher).json()] == ["Bin"]
+    assert client.get("/api/v1/students", headers=other_teacher).json() == []
+    assert client.get(f"/api/v1/classes/{klass['id']}/students", headers=other_teacher).status_code == 404
+    assert client.get("/api/v1/classes", headers=teacher).json()[0]["student_count"] == 1
+
+    # Robot gửi sự kiện bằng token -> gắn với bé; sự kiện cũ không token không gắn ai
+    assert client.post("/api/v1/sensor-event", headers=robot_h,
+                       json={"event_type": "TU_THE_CO", "detail": "Gập cổ"}).status_code == 200
+    assert client.post("/sensor-event", json={"event_type": "TU_THE_CO", "detail": "Không token"}).status_code == 200
+    for headers in (parent, teacher):
+        data = client.get("/api/v1/student-events", headers=headers).json()
+        assert [e["detail"] for e in data["events"]] == ["Gập cổ"]
+        assert data["events"][0]["student_nickname"] == "Bin" and data["summary"]["posture_warnings"] == 1
+    for headers in (other_parent, other_teacher):
+        assert client.get("/api/v1/student-events", headers=headers).json()["events"] == []
+    assert client.get(f"/api/v1/student-events?student_id={child['id']}",
+                      headers=other_parent).json()["events"] == []
+
+    # Đổi mã lớp: mã cũ hết hiệu lực
+    renewed = client.post(f"/api/v1/classes/{klass['id']}/code", headers=teacher).json()
+    assert renewed["join_code"] != klass["join_code"]
+    assert client.post(f"/api/v1/students/{other_child['id']}/classes", headers=other_parent,
+                       json={"join_code": klass["join_code"]}).status_code == 400
+
+    # Giáo viên xóa bé khỏi lớp; phụ huynh bỏ ghép robot rồi xóa hồ sơ
+    assert client.delete(f"/api/v1/students/{child['id']}/classes/{klass['id']}", headers=other_teacher).status_code == 404
+    assert client.delete(f"/api/v1/students/{child['id']}/classes/{klass['id']}", headers=teacher).status_code == 200
+    assert client.get("/api/v1/students", headers=teacher).json() == []
+    assert client.delete(f"/api/v1/students/{child['id']}/robot", headers=parent).json()["robot"] is None
+    assert client.delete(f"/api/v1/students/{child['id']}", headers=other_parent).status_code == 404
+    assert client.delete(f"/api/v1/students/{child['id']}", headers=parent).status_code == 200
+    assert client.get("/api/v1/students", headers=parent).json() == []
+
+
+def test_family_endpoints_require_login(client):
+    assert client.get("/api/v1/students").status_code == 401
+    assert client.get("/api/v1/classes").status_code == 401
+    assert client.get("/api/v1/student-events").status_code == 401

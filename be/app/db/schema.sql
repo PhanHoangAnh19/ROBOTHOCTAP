@@ -81,3 +81,39 @@ CREATE TABLE IF NOT EXISTS llm_call_logs (
 INSERT INTO app_settings (setting_key, setting_value) VALUES ('posture_bad_threshold_seconds', '10'::jsonb) ON CONFLICT (setting_key) DO NOTHING;
 INSERT INTO app_settings (setting_key, setting_value) VALUES ('reminder_cooldown_seconds', '120'::jsonb) ON CONFLICT (setting_key) DO NOTHING;
 INSERT INTO app_settings (setting_key, setting_value) VALUES ('debounce_seconds', '2'::jsonb) ON CONFLICT (setting_key) DO NOTHING;
+
+-- ── Phụ huynh – con – robot – lớp (E5 mở rộng) ─────────────────────────────
+-- Hồ sơ con chỉ có BIỆT DANH và khối lớp (không tên thật, không ảnh: nguyên tắc riêng tư dữ liệu trẻ em).
+-- Mã ghép robot: admin đưa cho phụ huynh để ghép robot với con (không dùng token bí mật của robot).
+ALTER TABLE robots ADD COLUMN IF NOT EXISTS pair_code TEXT;
+UPDATE robots SET pair_code = upper(substr(md5(random()::text || robot_id::text), 1, 8)) WHERE pair_code IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_robots_pair_code ON robots (pair_code);
+CREATE TABLE IF NOT EXISTS students (
+    student_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    nickname TEXT NOT NULL CONSTRAINT chk_students_nickname CHECK (char_length(nickname) BETWEEN 1 AND 30),
+    grade SMALLINT NOT NULL CONSTRAINT chk_students_grade CHECK (grade BETWEEN 1 AND 5),
+    parent_account_id BIGINT NOT NULL CONSTRAINT fk_students_parent
+        REFERENCES admin_accounts(account_id) ON DELETE CASCADE,
+    robot_id BIGINT CONSTRAINT fk_students_robot REFERENCES robots(robot_id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+-- Một robot chỉ gắn với một bé tại một thời điểm.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_students_robot ON students (robot_id) WHERE robot_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS classes (
+    class_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    class_name TEXT NOT NULL CONSTRAINT chk_classes_name CHECK (char_length(class_name) BETWEEN 1 AND 40),
+    teacher_account_id BIGINT NOT NULL CONSTRAINT fk_classes_teacher
+        REFERENCES admin_accounts(account_id) ON DELETE CASCADE,
+    join_code TEXT NOT NULL CONSTRAINT idx_classes_join_code UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS class_students (
+    class_id BIGINT NOT NULL CONSTRAINT fk_class_students_class REFERENCES classes(class_id) ON DELETE CASCADE,
+    student_id BIGINT NOT NULL CONSTRAINT fk_class_students_student REFERENCES students(student_id) ON DELETE CASCADE,
+    joined_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (class_id, student_id)
+);
+-- Sự kiện ghi nhận robot nào và bé nào (bé được xác định lúc ghi, nên đổi robot sau này không làm sai lịch sử).
+ALTER TABLE learning_events ADD COLUMN IF NOT EXISTS robot_id BIGINT;
+ALTER TABLE learning_events ADD COLUMN IF NOT EXISTS student_id BIGINT;
+CREATE INDEX IF NOT EXISTS idx_learning_events_student ON learning_events (student_id, event_id) WHERE student_id IS NOT NULL;

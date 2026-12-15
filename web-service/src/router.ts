@@ -14,13 +14,20 @@ declare module 'vue-router' {
 
 const STAFF: readonly Role[] = ['admin', 'giao_vien']
 
+/** Trang chủ theo vai trò: phụ huynh vào "Con của tôi", nhân viên vào "Tổng quan lớp". */
+export function homeFor(role: Role | null): string {
+  return role === 'phu_huynh' ? '/con-cua-toi' : '/'
+}
+
 const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/dang-nhap', name: 'login', component: () => import('@/views/LoginView.vue'), meta: { public: true } },
-    { path: '/', name: 'overview', component: () => import('@/views/OverviewView.vue') },
-    { path: '/hoc-sinh', name: 'students', component: () => import('@/views/StudentsView.vue') },
-    { path: '/hoc-sinh/:id', name: 'student', component: () => import('@/views/StudentDetailView.vue'), props: true },
+    { path: '/', name: 'overview', component: () => import('@/views/OverviewView.vue'), meta: { roles: STAFF } },
+    { path: '/hoc-sinh', name: 'students', component: () => import('@/views/StudentsView.vue'), meta: { roles: STAFF } },
+    { path: '/hoc-sinh/:id', name: 'student', component: () => import('@/views/StudentDetailView.vue'), props: true, meta: { roles: STAFF } },
+    { path: '/con-cua-toi', name: 'children', component: () => import('@/views/ChildrenView.vue'), meta: { roles: ['phu_huynh'] } },
+    { path: '/lop-hoc', name: 'classes', component: () => import('@/views/ClassesView.vue'), meta: { roles: STAFF } },
     { path: '/bai-hoc', name: 'lessons', component: () => import('@/views/LessonsView.vue'), meta: { roles: STAFF } },
     { path: '/bai-tap', name: 'homework', component: () => import('@/views/HomeworkView.vue'), meta: { roles: STAFF } },
     { path: '/ai-chi-phi', name: 'ai-cost', component: () => import('@/views/AiLogView.vue'), meta: { roles: STAFF } },
@@ -32,9 +39,10 @@ const router = createRouter({
 
 router.beforeEach(async (to) => {
   const loggedIn = await ensureSession()
-  if (to.meta.public) return loggedIn ? '/' : true
+  if (to.meta.public) return loggedIn ? homeFor(auth.role) : true
   if (!loggedIn) return { name: 'login', query: to.fullPath === '/' ? {} : { redirect: to.fullPath } }
-  if (!canAccess(to.meta.roles)) return '/'
+  // Sai vai trò → về trang chủ của vai trò đó (không về '/' cố định, tránh vòng lặp chuyển hướng với phụ huynh)
+  if (!canAccess(to.meta.roles)) return homeFor(auth.role)
   return true
 })
 

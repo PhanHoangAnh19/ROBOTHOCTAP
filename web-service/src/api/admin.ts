@@ -9,6 +9,10 @@ export interface Device {
   description: string
   is_active: boolean
   created_at: string
+  /** Mã 8 ký tự phụ huynh nhập để ghép robot với con */
+  pair_code: string | null
+  /** Biệt danh của bé đang dùng robot (null = chưa ghép) */
+  student_nickname: string | null
 }
 
 export interface DevicePayload {
@@ -46,7 +50,7 @@ const STATUS_MESSAGE: Record<number, string> = {
   503: 'Máy chủ chưa sẵn sàng, thử lại sau ít phút',
 }
 
-async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+export async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
   let res: Response
   try {
     res = await apiFetch(url, {
