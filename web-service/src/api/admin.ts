@@ -104,3 +104,20 @@ export const createAccount = (data: { username: string; password: string; role: 
   request<Account>('POST', '/api/v1/accounts', data)
 export const updateAccount = (id: number, data: { role: Role; is_active: boolean }) =>
   request<Account>('PUT', `/api/v1/accounts/${id}`, data)
+
+// ── Mã mời giáo viên (/api/v1/invites): admin tạo link, giáo viên tự đặt tên + mật khẩu ──
+export interface Invite {
+  id: number
+  note: string
+  created_at: string
+  expires_at: string
+  used_at: string | null
+  used_by_username: string | null
+  status: 'active' | 'used' | 'expired'
+}
+
+export const listInvites = () => request<Invite[]>('GET', '/api/v1/invites')
+/** Mã rõ (code) chỉ trả về một lần lúc tạo */
+export const createInvite = (note: string, days: number) =>
+  request<Invite & { code: string }>('POST', '/api/v1/invites', { note, days })
+export const deleteInvite = (id: number) => request('DELETE', `/api/v1/invites/${id}`)

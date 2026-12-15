@@ -31,4 +31,5 @@ def me(admin: Admin):
 
 @router.post("/register", response_model=TokenResponse)
 def register(payload: RegisterPayload, connection: Connection):
-    return response(auth_service.register_parent(connection, payload.username, payload.password.get_secret_value()))
+    return response(auth_service.register(connection, payload.username, payload.password.get_secret_value(),
+                                          payload.invite_code))

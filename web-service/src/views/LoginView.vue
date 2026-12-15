@@ -107,6 +107,7 @@ async function submit() {
         Phụ huynh chưa có tài khoản?
         <RouterLink :to="{ path: '/dang-ky', query: route.query }" class="font-medium text-brand-600 underline">Tạo tài khoản</RouterLink>
       </p>
+      <p class="mt-1 text-center text-xs text-slate-400">Giáo viên: mở link mời nhà trường gửi để tạo tài khoản.</p>
     </form>
   </div>
 </template>

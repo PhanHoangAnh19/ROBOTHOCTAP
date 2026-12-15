@@ -4,17 +4,13 @@
 import { computed, onMounted, ref } from 'vue'
 import QRCode from 'qrcode'
 import { Download, QrCode, X } from 'lucide-vue-next'
+import { isLocalOnly, publicBaseUrl } from '@/api/publicUrl'
 
 const props = defineProps<{ name: string; pairCode: string }>()
 const emit = defineEmits<{ close: [] }>()
 
-const LOCAL = ['localhost', '127.0.0.1', '[::1]']
-/** Đang mở bằng localhost thì điện thoại không vào được: dùng địa chỉ Wi-Fi của máy (vite.config.ts) */
-const base = computed(() =>
-  LOCAL.includes(location.hostname) ? import.meta.env.VITE_LAN_URL || location.origin : location.origin,
-)
-const link = computed(() => `${base.value}/ghep-robot?ma=${props.pairCode}`)
-const unreachable = computed(() => LOCAL.includes(new URL(base.value).hostname))
+const link = computed(() => `${publicBaseUrl()}/ghep-robot?ma=${props.pairCode}`)
+const unreachable = computed(() => isLocalOnly(link.value))
 const image = ref('')
 
 onMounted(async () => {

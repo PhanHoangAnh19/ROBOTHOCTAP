@@ -109,9 +109,9 @@ export async function login(username: string, password: string): Promise<void> {
   await startSession(() => loginRequest(username.trim(), password))
 }
 
-/** Phụ huynh tự tạo tài khoản rồi vào luôn (không phải đăng nhập lại). */
-export async function registerParent(username: string, password: string): Promise<void> {
-  await startSession(() => registerRequest(username.trim(), password))
+/** Tự tạo tài khoản rồi vào luôn (không phải đăng nhập lại). Có mã mời -> giáo viên, không có -> phụ huynh. */
+export async function register(username: string, password: string, inviteCode?: string): Promise<void> {
+  await startSession(() => registerRequest(username.trim(), password, inviteCode))
 }
 
 async function startSession(request: () => Promise<Tokens>): Promise<void> {

@@ -44,3 +44,52 @@ def test_robot_claims_token_once_after_parent_pairs(client, db, admin):
     assert client.post("/api/v1/devices/claim", json={"pair_code": code}).status_code == 409
     client.delete(f"/api/v1/devices/{robot['id']}/token", headers=admin_h)
     assert client.post("/api/v1/devices/claim", json={"pair_code": code}).json()["status"] == "ok"
+
+
+def test_teacher_invite_link_creates_teacher_once(client, admin, monkeypatch):
+    admin_h, _ = admin
+    parent = client.post("/api/v1/auth/register", json={"username": "ph_" + secrets.token_hex(4), "password": "matkhau123"}).json()
+    ph = {"Authorization": "Bearer " + parent["access_token"]}
+    # Chỉ admin tạo / xem mã mời
+    assert client.post("/api/v1/invites", headers=ph, json={"note": "x"}).status_code == 403
+    created = client.post("/api/v1/invites", headers=admin_h, json={"note": "Cô Lan 2A", "days": 7})
+    assert created.status_code == 200, created.text
+    invite = created.json()
+    code = invite["code"]
+    assert invite["status"] == "active" and len(code) >= 12
+    listed = client.get("/api/v1/invites", headers=admin_h).json()
+    assert any(i["id"] == invite["id"] for i in listed) and all("code" not in i for i in listed)  # mã rõ không hiện lại
+
+    assert client.get("/api/v1/invites/check", params={"code": code}).json()["valid"] is True
+    assert client.get("/api/v1/invites/check", params={"code": "sai-ma-moi-123"}).json()["valid"] is False
+
+    # Mã sai -> 400; trùng tên -> 409 và mã mời vẫn còn dùng được
+    name = "gv_" + secrets.token_hex(4)
+    assert client.post("/api/v1/auth/register", json={"username": "x" + name, "password": "matkhau123",
+                                                      "invite_code": "sai-ma-moi-123"}).status_code == 400
+    taken = client.post("/api/v1/auth/register", json={"username": "admin_trung_" + secrets.token_hex(2), "password": "matkhau123"}).json()
+    me_taken = client.get("/api/v1/auth/me", headers={"Authorization": "Bearer " + taken["access_token"]}).json()["username"]
+    assert client.post("/api/v1/auth/register", json={"username": me_taken, "password": "matkhau123",
+                                                      "invite_code": code}).status_code == 409
+    assert client.get("/api/v1/invites/check", params={"code": code}).json()["valid"] is True
+
+    # Dùng mã -> tài khoản giáo viên, tạo lớp được; mã hết hiệu lực
+    res = client.post("/api/v1/auth/register", json={"username": name, "password": "matkhau123", "invite_code": code})
+    assert res.status_code == 200, res.text
+    th = {"Authorization": "Bearer " + res.json()["access_token"]}
+    assert client.get("/api/v1/auth/me", headers=th).json()["role"] == "giao_vien"
+    assert client.post("/api/v1/classes", headers=th, json={"name": "2A"}).status_code == 200
+    assert client.post("/api/v1/auth/register", json={"username": "y" + name, "password": "matkhau123",
+                                                      "invite_code": code}).status_code == 400
+    used = next(i for i in client.get("/api/v1/invites", headers=admin_h).json() if i["id"] == invite["id"])
+    assert used["status"] == "used" and used["used_by_username"] == name
+
+    # Đăng ký phụ huynh bị tắt vẫn dùng được mã mời giáo viên
+    monkeypatch.setattr(get_settings(), "allow_parent_signup", False)
+    code2 = client.post("/api/v1/invites", headers=admin_h, json={"days": 1}).json()["code"]
+    assert client.post("/api/v1/auth/register", json={"username": "z" + name, "password": "matkhau123",
+                                                      "invite_code": code2}).status_code == 200
+    # Admin xóa mã mời chưa dùng -> mã vô hiệu
+    inv3 = client.post("/api/v1/invites", headers=admin_h, json={}).json()
+    assert client.delete(f"/api/v1/invites/{inv3['id']}", headers=admin_h).status_code == 200
+    assert client.get("/api/v1/invites/check", params={"code": inv3["code"]}).json()["valid"] is False

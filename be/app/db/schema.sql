@@ -191,3 +191,15 @@ CREATE TABLE IF NOT EXISTS announcement_reads (
     read_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (announcement_id, account_id)
 );
+-- Mã mời giáo viên: admin tạo link mời (có hạn, dùng một lần); giáo viên mở link tự đặt tên + mật khẩu.
+-- Chỉ lưu bản băm của mã (giống token robot), mã rõ chỉ hiện một lần lúc tạo.
+CREATE TABLE IF NOT EXISTS teacher_invites (
+    invite_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    code_digest TEXT NOT NULL CONSTRAINT idx_teacher_invites_code UNIQUE,
+    note TEXT NOT NULL DEFAULT '' CONSTRAINT chk_teacher_invites_note CHECK (char_length(note) <= 60),
+    created_by BIGINT CONSTRAINT fk_teacher_invites_creator REFERENCES admin_accounts(account_id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_by BIGINT CONSTRAINT fk_teacher_invites_user REFERENCES admin_accounts(account_id) ON DELETE SET NULL,
+    used_at TIMESTAMPTZ
+);

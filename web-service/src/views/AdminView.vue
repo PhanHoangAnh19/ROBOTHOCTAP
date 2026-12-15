@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { Bot, Check, Copy, KeyRound, Plus, QrCode, RefreshCw, Server, ShieldCheck, Trash2, UserPlus, Users, Wifi } from 'lucide-vue-next'
+import { Bot, Check, Copy, GraduationCap, KeyRound, Link2, Plus, QrCode, RefreshCw, Server, ShieldCheck, Trash2, UserPlus, Users, Wifi } from 'lucide-vue-next'
 import RobotQrDialog from '@/components/RobotQrDialog.vue'
+import { isLocalOnly, publicBaseUrl } from '@/api/publicUrl'
 import { ROLE_LABEL, type Role } from '@/api/auth'
 import { auth } from '@/stores/auth'
 import {
   AdminApiError,
   createAccount,
+  createInvite,
+  deleteInvite,
+  listInvites,
+  type Invite,
   listAccounts,
   updateAccount,
   type Account,
@@ -29,7 +34,7 @@ type Notice = { kind: 'ok' | 'error'; text: string } | null
 
 const errorText = (err: unknown) => (err instanceof AdminApiError ? err.message : 'Có lỗi xảy ra, thử lại sau')
 
-// ── Tài khoản (admin tạo thay cho tự đăng ký công khai) ─────────────────────
+// ── Tài khoản: admin tạo trực tiếp (phụ huynh tự đăng ký được; giáo viên dùng link mời bên dưới) ──
 const ROLES: Role[] = ['giao_vien', 'phu_huynh', 'admin']
 const accounts = ref<Account[]>([])
 const accountForm = reactive({ username: '', password: '', role: 'phu_huynh' as Role })
@@ -269,8 +274,67 @@ const fmtDate = (iso: string) => new Date(iso).toLocaleDateString('vi-VN')
 
 /** Đang tải lần đầu: hiện "Đang tải..." thay vì "Chưa có ..." để không gây hiểu nhầm */
 const loading = ref(true)
+// ── Mời giáo viên: link dùng một lần, có hạn; giáo viên tự đặt tên + mật khẩu ──
+const INVITE_STATUS = { active: 'Chưa dùng', used: 'Đã dùng', expired: 'Hết hạn' } as const
+const invites = ref<Invite[]>([])
+const inviteForm = reactive({ note: '', days: 7 })
+const inviteNotice = ref<Notice>(null)
+const inviteBusy = ref(false)
+/** Link vừa tạo: chỉ hiện một lần (server không lưu mã rõ) */
+const newInviteLink = ref('')
+const inviteCopied = ref(false)
+
+const fmtDateTime = (iso: string) => new Date(iso).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
+
+async function loadInvites() {
+  try {
+    invites.value = await listInvites()
+  } catch (err) {
+    inviteNotice.value = { kind: 'error', text: errorText(err) }
+  }
+}
+
+async function addInvite() {
+  inviteBusy.value = true
+  inviteNotice.value = null
+  inviteCopied.value = false
+  try {
+    const created = await createInvite(inviteForm.note.trim(), inviteForm.days)
+    newInviteLink.value = `${publicBaseUrl()}/dang-ky?moi=${encodeURIComponent(created.code)}`
+    inviteForm.note = ''
+    await loadInvites()
+  } catch (err) {
+    inviteNotice.value = { kind: 'error', text: errorText(err) }
+  } finally {
+    inviteBusy.value = false
+  }
+}
+
+async function copyInvite() {
+  try {
+    await navigator.clipboard.writeText(newInviteLink.value)
+    inviteCopied.value = true
+  } catch {
+    inviteNotice.value = { kind: 'error', text: 'Trình duyệt không cho sao chép, hãy bôi đen link rồi chép tay' }
+  }
+}
+
+async function removeInvite(i: Invite) {
+  const what = i.status === 'active' ? 'Hủy link mời này? Ai đang giữ link sẽ không dùng được nữa.' : 'Xóa dòng này khỏi danh sách?'
+  if (!confirm(what)) return
+  inviteBusy.value = true
+  try {
+    await deleteInvite(i.id)
+    await loadInvites()
+  } catch (err) {
+    inviteNotice.value = { kind: 'error', text: errorText(err) }
+  } finally {
+    inviteBusy.value = false
+  }
+}
+
 onMounted(async () => {
-  await Promise.all([loadAccounts(), loadDevices(), loadProviders()])
+  await Promise.all([loadAccounts(), loadInvites(), loadDevices(), loadProviders()])
   loading.value = false
 })
 </script>
@@ -289,8 +353,8 @@ onMounted(async () => {
         <button class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" aria-label="Tải lại danh sách tài khoản" @click="loadAccounts"><RefreshCw class="size-4" /></button>
       </div>
       <p class="mt-1 text-xs text-slate-500">
-        Quản trị viên tạo tài khoản cho giáo viên và phụ huynh (không cho tự đăng ký công khai vì hệ thống có dữ liệu trẻ em).
-        Khóa tài khoản sẽ đăng xuất người đó ngay lập tức.
+        Tạo tài khoản trực tiếp cho bất kỳ vai trò nào. Phụ huynh cũng tự đăng ký được ở trang đăng nhập;
+        giáo viên nên dùng "Mời giáo viên" bên dưới để tự đặt mật khẩu. Khóa tài khoản sẽ đăng xuất người đó ngay lập tức.
       </p>
 
       <form class="mt-4 flex flex-wrap gap-2" @submit.prevent="addAccount">
@@ -370,6 +434,70 @@ onMounted(async () => {
         </li>
         <li v-if="!accounts.length" class="py-6 text-center text-sm text-slate-400">{{ loading ? 'Đang tải...' : 'Chưa có tài khoản nào' }}</li>
       </ul>
+    </section>
+
+    <!-- ── Mời giáo viên ── -->
+    <section class="rounded-2xl border border-slate-200 bg-white p-5" data-section="invites">
+      <div class="flex items-center justify-between gap-3">
+        <h2 class="flex items-center gap-2 font-semibold"><GraduationCap class="size-4 text-brand-600" /> Mời giáo viên</h2>
+        <button class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" aria-label="Tải lại danh sách link mời" @click="loadInvites"><RefreshCw class="size-4" /></button>
+      </div>
+      <p class="mt-1 text-xs text-slate-500">
+        Tạo link mời rồi gửi cho giáo viên qua Zalo / email. Giáo viên mở link, tự đặt tên đăng nhập và mật khẩu, tài khoản tạo ra là
+        <b>Giáo viên</b>. Mỗi link dùng được một lần và tự hết hạn; bạn không cần biết mật khẩu của giáo viên.
+      </p>
+
+      <form class="mt-4 flex flex-wrap gap-2" @submit.prevent="addInvite">
+        <input v-model="inviteForm.note" maxlength="60" placeholder="Ghi chú (không bắt buộc), vd Cô Lan lớp 2A" aria-label="Ghi chú link mời"
+          class="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-500 sm:w-auto sm:min-w-48 sm:flex-1" />
+        <select v-model.number="inviteForm.days" aria-label="Hạn dùng link mời"
+          class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-brand-500">
+          <option :value="1">Hết hạn sau 1 ngày</option>
+          <option :value="3">Hết hạn sau 3 ngày</option>
+          <option :value="7">Hết hạn sau 7 ngày</option>
+          <option :value="30">Hết hạn sau 30 ngày</option>
+        </select>
+        <button type="submit" :disabled="inviteBusy"
+          class="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-brand-500 to-brand-700 px-3 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60">
+          <Link2 class="size-4" /> Tạo link mời
+        </button>
+      </form>
+
+      <div v-if="newInviteLink" class="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3" data-part="new-invite">
+        <p class="text-sm font-medium text-amber-900">Link mời chỉ hiện một lần: sao chép và gửi cho giáo viên ngay</p>
+        <div class="mt-2 flex flex-wrap items-center gap-2">
+          <code class="min-w-0 flex-1 break-all rounded-lg bg-white px-3 py-2 text-xs" data-part="invite-link">{{ newInviteLink }}</code>
+          <button class="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-sm font-medium text-amber-900" @click="copyInvite">
+            <Check v-if="inviteCopied" class="size-4" /><Copy v-else class="size-4" /> {{ inviteCopied ? 'Đã chép' : 'Sao chép' }}
+          </button>
+          <button class="rounded-lg px-2 py-1.5 text-sm text-amber-900 hover:bg-amber-100" @click="newInviteLink = ''">Ẩn</button>
+        </div>
+        <p v-if="isLocalOnly(newInviteLink)" class="mt-2 text-xs text-amber-800">
+          Link đang trỏ tới chính máy này nên máy khác không mở được. Kiểm tra máy đã nối Wi-Fi chưa.
+        </p>
+      </div>
+
+      <p v-if="inviteNotice" role="status" data-notice="invites"
+        :class="inviteNotice.kind === 'ok' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'"
+        class="mt-3 rounded-lg px-3 py-2 text-sm">{{ inviteNotice.text }}</p>
+
+      <ul v-if="invites.length" class="mt-4 divide-y divide-slate-100 text-sm">
+        <li v-for="i in invites" :key="i.id" :data-invite="i.note || i.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+          <span :class="{ active: 'bg-amber-50 text-amber-700', used: 'bg-emerald-50 text-emerald-700', expired: 'bg-slate-100 text-slate-500' }[i.status]"
+            class="rounded-full px-2.5 py-0.5 text-xs font-medium" data-part="status">{{ INVITE_STATUS[i.status] }}</span>
+          <span class="min-w-0 flex-1 break-words">
+            <b v-if="i.note">{{ i.note }}</b><span v-else class="text-slate-400">(không ghi chú)</span>
+            <span class="text-xs text-slate-500">
+              · tạo {{ fmtDateTime(i.created_at) }}
+              <template v-if="i.status === 'used'"> · <b>{{ i.used_by_username }}</b> đã dùng lúc {{ fmtDateTime(i.used_at!) }}</template>
+              <template v-else> · hạn {{ fmtDateTime(i.expires_at) }}</template>
+            </span>
+          </span>
+          <button :disabled="inviteBusy" :aria-label="i.status === 'active' ? 'Hủy link mời' : 'Xóa khỏi danh sách'"
+            class="rounded-lg p-1 text-rose-600 hover:bg-rose-50" @click="removeInvite(i)"><Trash2 class="size-4" /></button>
+        </li>
+      </ul>
+      <p v-else class="mt-4 text-sm text-slate-400">Chưa tạo link mời nào.</p>
     </section>
 
     <!-- ── Robot ── -->

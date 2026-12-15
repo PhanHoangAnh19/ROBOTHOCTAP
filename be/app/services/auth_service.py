@@ -9,6 +9,8 @@ from app.common.timeutil import utc_now
 from app.config import get_settings
 from app.platform.crypto import hash_password, token_hash, verify_password
 from app.repositories import admin_user_repository as repository
+from app.repositories import invite_repository
+from app.services import invite_service
 
 
 def _secret():
@@ -91,9 +93,16 @@ def logout(connection, session_id):
     return {"status": "ok"}
 
 
-def register_parent(connection, username, password):
-    """Phụ huynh tự tạo tài khoản (vai trò luôn là phụ huynh) rồi đăng nhập luôn."""
-    if not get_settings().allow_parent_signup:
-        raise BusinessError("forbidden", "Đăng ký đang tắt, hãy liên hệ nhà trường để được cấp tài khoản")
-    seed_admin(connection, username, password, "phu_huynh")
+def register(connection, username, password, invite_code=None):
+    """Tự tạo tài khoản rồi đăng nhập luôn.
+    Có mã mời giáo viên hợp lệ -> giáo viên (mã bị dùng hết); không có mã -> phụ huynh (nếu đang cho đăng ký).
+    Cả quá trình nằm trong một giao dịch: tạo tài khoản lỗi (vd trùng tên) thì mã mời không bị mất."""
+    if invite_code:
+        invite_id = invite_service.take(connection, invite_code)
+        account_id = seed_admin(connection, username, password, "giao_vien")
+        invite_repository.mark_used(connection, invite_id, account_id)
+    else:
+        if not get_settings().allow_parent_signup:
+            raise BusinessError("forbidden", "Đăng ký đang tắt, hãy liên hệ nhà trường để được cấp tài khoản")
+        seed_admin(connection, username, password, "phu_huynh")
     return login(connection, username, password)
