@@ -6,18 +6,21 @@ from fastapi import APIRouter, Depends, Query
 from app.api.dependencies import Connection, require_roles
 from app.common.response import response
 from app.schemas.family import (
-    ClassPayload, ClassResponse, JoinPayload, PairPayload, StatusResponse,
-    StudentEventsResponse, StudentPayload, StudentResponse,
+    ClassPayload, ClassResponse, DonePayload, HomeworkPayload, HomeworkResponse, JoinPayload, PairPayload,
+    StatusResponse, StudentEventsResponse, StudentHomework, StudentPayload, StudentResponse, StudentStatsResponse,
 )
 from app.services import family_service as service
 
 students_router = APIRouter(prefix="/students", tags=["family"])
 classes_router = APIRouter(prefix="/classes", tags=["family"])
 events_router = APIRouter(tags=["family"])
+homework_router = APIRouter(prefix="/homework", tags=["family"])
 
 Anyone = Annotated[dict, Depends(require_roles("admin", "giao_vien", "phu_huynh"))]
 Parent = Annotated[dict, Depends(require_roles("phu_huynh"))]
-Staff = Annotated[dict, Depends(require_roles("admin", "giao_vien"))]
+Staff = Annotated[dict, Depends(require_roles("admin", "giao_vien"))]  # xem
+Teacher = Annotated[dict, Depends(require_roles("giao_vien"))]  # tạo / sửa / xóa (admin chỉ xem)
+ParentOrTeacher = Annotated[dict, Depends(require_roles("giao_vien", "phu_huynh"))]
 
 
 # ── Hồ sơ con ───────────────────────────────────────────────────────────────
@@ -57,7 +60,7 @@ def join_class(student_id: int, payload: JoinPayload, connection: Connection, se
 
 
 @students_router.delete("/{student_id}/classes/{class_id}", response_model=StatusResponse)
-def leave_class(student_id: int, class_id: int, connection: Connection, session: Anyone):
+def leave_class(student_id: int, class_id: int, connection: Connection, session: ParentOrTeacher):
     return response(service.leave_class(connection, session, student_id, class_id))
 
 
@@ -68,23 +71,59 @@ def list_classes(connection: Connection, session: Staff):
 
 
 @classes_router.post("", response_model=ClassResponse)
-def create_class(payload: ClassPayload, connection: Connection, session: Staff):
+def create_class(payload: ClassPayload, connection: Connection, session: Teacher):
     return response(service.create_class(connection, session, payload.model_dump()))
 
 
 @classes_router.delete("/{class_id}", response_model=StatusResponse)
-def delete_class(class_id: int, connection: Connection, session: Staff):
+def delete_class(class_id: int, connection: Connection, session: Teacher):
     return response(service.delete_class(connection, session, class_id))
 
 
 @classes_router.post("/{class_id}/code", response_model=ClassResponse)
-def new_class_code(class_id: int, connection: Connection, session: Staff):
+def new_class_code(class_id: int, connection: Connection, session: Teacher):
     return response(service.new_class_code(connection, session, class_id))
 
 
 @classes_router.get("/{class_id}/students", response_model=list[StudentResponse])
 def class_students(class_id: int, connection: Connection, session: Staff):
     return response(service.class_students(connection, session, class_id))
+
+
+@students_router.get("/{student_id}/homework", response_model=list[StudentHomework])
+def student_homework(student_id: int, connection: Connection, session: Parent):
+    return response(service.student_homework(connection, session, student_id))
+
+
+@students_router.put("/{student_id}/homework/{homework_id}", response_model=StatusResponse)
+def mark_homework(student_id: int, homework_id: int, payload: DonePayload, connection: Connection, session: Parent):
+    return response(service.mark_homework(connection, session, student_id, homework_id, payload.done))
+
+
+@students_router.get("/{student_id}/stats", response_model=StudentStatsResponse)
+def student_stats(student_id: int, connection: Connection, session: Anyone, days: int = Query(7, ge=1, le=31)):
+    return response(service.student_stats(connection, session, student_id, days))
+
+
+# ── Bài tập (giáo viên giao theo lớp; admin chỉ xem) ───────────────────────
+@classes_router.get("/{class_id}/homework", response_model=list[HomeworkResponse])
+def class_homework(class_id: int, connection: Connection, session: Staff):
+    return response(service.class_homework(connection, session, class_id))
+
+
+@classes_router.post("/{class_id}/homework", response_model=HomeworkResponse)
+def create_homework(class_id: int, payload: HomeworkPayload, connection: Connection, session: Teacher):
+    return response(service.create_homework(connection, session, class_id, payload.model_dump()))
+
+
+@homework_router.get("", response_model=list[HomeworkResponse])
+def list_homework(connection: Connection, session: Staff):
+    return response(service.list_homework(connection, session))
+
+
+@homework_router.delete("/{homework_id}", response_model=StatusResponse)
+def delete_homework(homework_id: int, connection: Connection, session: Teacher):
+    return response(service.delete_homework(connection, session, homework_id))
 
 
 # ── Hoạt động của các bé trong phạm vi ─────────────────────────────────────

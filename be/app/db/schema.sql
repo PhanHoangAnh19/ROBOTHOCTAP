@@ -117,3 +117,19 @@ CREATE TABLE IF NOT EXISTS class_students (
 ALTER TABLE learning_events ADD COLUMN IF NOT EXISTS robot_id BIGINT;
 ALTER TABLE learning_events ADD COLUMN IF NOT EXISTS student_id BIGINT;
 CREATE INDEX IF NOT EXISTS idx_learning_events_student ON learning_events (student_id, event_id) WHERE student_id IS NOT NULL;
+-- Bài tập: giáo viên giao cho cả lớp; phụ huynh đánh dấu con đã làm xong.
+CREATE TABLE IF NOT EXISTS homework (
+    homework_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    class_id BIGINT NOT NULL CONSTRAINT fk_homework_class REFERENCES classes(class_id) ON DELETE CASCADE,
+    title TEXT NOT NULL CONSTRAINT chk_homework_title CHECK (char_length(title) BETWEEN 1 AND 80),
+    description TEXT NOT NULL DEFAULT '' CONSTRAINT chk_homework_description CHECK (char_length(description) <= 1000),
+    due_date DATE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_homework_class ON homework (class_id, homework_id);
+CREATE TABLE IF NOT EXISTS homework_done (
+    homework_id BIGINT NOT NULL CONSTRAINT fk_homework_done_homework REFERENCES homework(homework_id) ON DELETE CASCADE,
+    student_id BIGINT NOT NULL CONSTRAINT fk_homework_done_student REFERENCES students(student_id) ON DELETE CASCADE,
+    done_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (homework_id, student_id)
+);

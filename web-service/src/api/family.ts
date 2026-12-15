@@ -63,3 +63,69 @@ export const classStudents = (id: number) => request<Student[]>('GET', `/api/v1/
 
 export const studentEvents = (studentId?: number, limit = 20) =>
   request<StudentEvents>('GET', `/api/v1/student-events?limit=${limit}${studentId ? `&student_id=${studentId}` : ''}`)
+
+// ── Bài tập: giáo viên giao theo lớp, phụ huynh đánh dấu con đã làm xong ────
+export interface Homework {
+  id: number
+  class_id: number
+  class_name: string
+  title: string
+  description: string
+  due_date: string | null
+  created_at: string
+  student_count: number
+  /** Biệt danh các bé đã làm xong */
+  done_students: string[]
+}
+
+export interface ChildHomework {
+  id: number
+  class_id: number
+  class_name: string
+  title: string
+  description: string
+  due_date: string | null
+  created_at: string
+  done: boolean
+  done_at: string | null
+}
+
+export type HomeworkPayload = { title: string; description: string; due_date: string | null }
+
+export const listHomework = () => request<Homework[]>('GET', '/api/v1/homework')
+export const classHomework = (classId: number) => request<Homework[]>('GET', `/api/v1/classes/${classId}/homework`)
+export const createHomework = (classId: number, data: HomeworkPayload) =>
+  request<Homework>('POST', `/api/v1/classes/${classId}/homework`, data)
+export const deleteHomework = (id: number) => request('DELETE', `/api/v1/homework/${id}`)
+export const childHomework = (studentId: number) =>
+  request<ChildHomework[]>('GET', `/api/v1/students/${studentId}/homework`)
+export const markHomework = (studentId: number, homeworkId: number, done: boolean) =>
+  request('PUT', `/api/v1/students/${studentId}/homework/${homeworkId}`, { done })
+
+// ── Thống kê cảnh báo của một bé (theo ngày, giờ Việt Nam) ─────────────────
+export interface StatCounts {
+  neck: number
+  shoulder: number
+  distance: number
+  attention: number
+  ai: number
+}
+
+export interface ChildStats {
+  days: (StatCounts & { day: string })[]
+  totals: StatCounts
+}
+
+export const childStats = (studentId: number, days = 7) =>
+  request<ChildStats>('GET', `/api/v1/students/${studentId}/stats?days=${days}`)
+
+/** "2026-12-20" -> "20/12" */
+export const shortDate = (d: string) => d.slice(8, 10) + '/' + d.slice(5, 7)
+
+/** Bài chưa xong và đã quá hạn (so theo ngày, giờ máy người dùng) */
+export function isOverdue(due: string | null, done = false): boolean {
+  if (!due || done) return false
+  const today = new Date()
+  const local = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  return due < local
+}

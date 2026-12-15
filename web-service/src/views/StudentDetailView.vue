@@ -54,8 +54,8 @@ const durationLabel = (start: Date, end: Date) => {
 
 <template>
   <div v-if="student" class="mx-auto max-w-7xl p-4 sm:p-6 lg:p-8">
-    <RouterLink to="/" class="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900">
-      <ArrowLeft class="size-4" /> Tổng quan lớp
+    <RouterLink to="/hoc-sinh" class="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900">
+      <ArrowLeft class="size-4" /> Danh sách học sinh
     </RouterLink>
 
     <!-- Thông tin học sinh -->
@@ -145,6 +145,6 @@ const durationLabel = (start: Date, end: Date) => {
   </div>
 
   <div v-else class="p-10 text-center text-slate-500">
-    Không tìm thấy học sinh. <RouterLink to="/" class="text-brand-600 underline">Về tổng quan</RouterLink>
+    Không tìm thấy học sinh. <RouterLink to="/hoc-sinh" class="text-brand-600 underline">Về danh sách học sinh</RouterLink>
   </div>
 </template>

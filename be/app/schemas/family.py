@@ -1,8 +1,10 @@
 # Tầng schema: hồ sơ con chỉ có biệt danh + lớp (không tên thật, không ảnh), lớp học và mã ghép.
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from app.schemas.guards import TextNoImage
 
 Code = Annotated[str, Field(min_length=4, max_length=16, pattern=r"^[A-Za-z0-9 -]+$")]
 
@@ -26,6 +28,16 @@ class JoinPayload(FamilySchema):
 
 class ClassPayload(FamilySchema):
     name: str = Field(min_length=1, max_length=40, pattern=r"\S")
+
+
+class HomeworkPayload(FamilySchema):
+    title: str = Field(min_length=1, max_length=80, pattern=r"\S")
+    description: Annotated[TextNoImage, Field(max_length=1000)] = ""
+    due_date: date | None = None
+
+
+class DonePayload(FamilySchema):
+    done: bool
 
 
 class ClassRef(BaseModel):
@@ -81,3 +93,49 @@ class StudentEventsResponse(BaseModel):
 
 class StatusResponse(BaseModel):
     status: str
+
+
+class HomeworkResponse(BaseModel):
+    id: int
+    class_id: int
+    class_name: str
+    title: str
+    description: str
+    due_date: date | None
+    created_at: datetime
+    student_count: int
+    done_students: list[str]
+
+
+class StudentHomework(BaseModel):
+    id: int
+    class_id: int
+    class_name: str
+    title: str
+    description: str
+    due_date: date | None
+    created_at: datetime
+    done: bool
+    done_at: datetime | None
+
+
+class DayStats(BaseModel):
+    day: date
+    neck: int
+    shoulder: int
+    distance: int
+    attention: int
+    ai: int
+
+
+class StatTotals(BaseModel):
+    neck: int
+    shoulder: int
+    distance: int
+    attention: int
+    ai: int
+
+
+class StudentStatsResponse(BaseModel):
+    days: list[DayStats]
+    totals: StatTotals

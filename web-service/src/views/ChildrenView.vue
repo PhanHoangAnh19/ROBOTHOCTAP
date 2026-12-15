@@ -1,18 +1,31 @@
 <script setup lang="ts">
-// Trang phụ huynh: tạo hồ sơ con (biệt danh + khối lớp), ghép robot bằng mã ghép, vào lớp bằng mã lớp của giáo viên,
-// xem hoạt động gần đây do robot của con gửi về. Phụ huynh chỉ thấy con của mình (backend lọc theo tài khoản).
+// Trang phụ huynh: tạo hồ sơ con (biệt danh + khối lớp), ghép robot bằng mã ghép, vào lớp bằng mã lớp của giáo viên;
+// mỗi bé có 3 tab: thống kê cảnh báo 7 ngày, bài tập giáo viên giao (đánh dấu đã xong), hoạt động gần đây.
+// Phụ huynh chỉ thấy con của mình (backend lọc theo tài khoản).
 import { onMounted, reactive, ref } from 'vue'
 import { Bot, GraduationCap, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
+import ChildStatsPanel from '@/components/ChildStatsPanel.vue'
 import { AdminApiError } from '@/api/admin'
 import {
-  createStudent, deleteStudent, joinClass, leaveClass, listStudents, pairRobot, studentEvents, unpairRobot, updateStudent,
-  type Student, type StudentEvents,
+  childHomework, childStats, createStudent, deleteStudent, isOverdue, joinClass, leaveClass, listStudents, markHomework,
+  pairRobot, shortDate, studentEvents, unpairRobot, updateStudent,
+  type ChildHomework, type ChildStats, type Student, type StudentEvents,
 } from '@/api/family'
+
+type Tab = 'stats' | 'homework' | 'activity'
+const TABS: { key: Tab; label: string }[] = [
+  { key: 'stats', label: 'Thống kê cảnh báo' },
+  { key: 'homework', label: 'Bài tập' },
+  { key: 'activity', label: 'Hoạt động' },
+]
 
 type Notice = { kind: 'ok' | 'error'; text: string } | null
 
 const children = ref<Student[]>([])
 const activity = ref<Record<number, StudentEvents>>({})
+const stats = ref<Record<number, ChildStats>>({})
+const homework = ref<Record<number, ChildHomework[]>>({})
+const tab = reactive<Record<number, Tab>>({})
 const loading = ref(true)
 const busy = ref(false)
 const notice = ref<Notice>(null)
@@ -28,8 +41,12 @@ async function load() {
   loading.value = true
   try {
     children.value = await listStudents()
-    const results = await Promise.all(children.value.map((c) => studentEvents(c.id, 5)))
-    activity.value = Object.fromEntries(children.value.map((c, i) => [c.id, results[i]]))
+    const results = await Promise.all(
+      children.value.map((c) => Promise.all([studentEvents(c.id, 10), childStats(c.id), childHomework(c.id)])),
+    )
+    activity.value = Object.fromEntries(children.value.map((c, i) => [c.id, results[i][0]]))
+    stats.value = Object.fromEntries(children.value.map((c, i) => [c.id, results[i][1]]))
+    homework.value = Object.fromEntries(children.value.map((c, i) => [c.id, results[i][2]]))
   } catch (err) {
     notice.value = { kind: 'error', text: errorText(err) }
   } finally {
@@ -95,6 +112,14 @@ async function join(c: Student) {
 function leave(c: Student, classId: number, className: string) {
   if (!confirm(`Rút "${c.nickname}" khỏi lớp ${className}?`)) return
   run(() => leaveClass(c.id, classId), `Đã rút khỏi lớp ${className}`)
+}
+
+const pendingCount = (id: number) => (homework.value[id] ?? []).filter((h) => !h.done).length
+
+async function toggleDone(c: Student, h: ChildHomework) {
+  const done = !h.done
+  await run(() => markHomework(c.id, h.id, done), done ? `Đã đánh dấu "${h.title}" là con đã làm xong` : `Đã bỏ đánh dấu "${h.title}"`)
+  tab[c.id] = 'homework'
 }
 
 onMounted(load)
@@ -166,7 +191,7 @@ onMounted(load)
           </div>
           <form v-else class="mt-2 flex gap-2" @submit.prevent="pair(c)">
             <input v-model="pairCode[c.id]" maxlength="16" placeholder="Mã ghép, vd K7P2M9QX" aria-label="Mã ghép robot" autocomplete="off"
-              class="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-sm uppercase outline-none focus:border-brand-500" />
+              class="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-sm uppercase outline-none placeholder:font-sans placeholder:normal-case focus:border-brand-500" />
             <button type="submit" :disabled="busy" class="rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-medium text-white">Ghép</button>
           </form>
         </section>
@@ -182,29 +207,59 @@ onMounted(load)
           </ul>
           <form class="mt-2 flex gap-2" @submit.prevent="join(c)">
             <input v-model="joinCode[c.id]" maxlength="16" placeholder="Mã lớp, vd 4KD8TN" aria-label="Mã lớp" autocomplete="off"
-              class="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-sm uppercase outline-none focus:border-brand-500" />
+              class="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-sm uppercase outline-none placeholder:font-sans placeholder:normal-case focus:border-brand-500" />
             <button type="submit" :disabled="busy" class="rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-medium text-white">Vào lớp</button>
           </form>
         </section>
       </div>
 
-      <!-- Hoạt động gần đây -->
-      <section class="mt-4" data-part="activity">
-        <h3 class="text-sm font-medium">Hoạt động gần đây</h3>
-        <template v-if="activity[c.id]?.events.length">
-          <p class="mt-1 text-xs text-slate-500">
-            {{ activity[c.id].summary.posture_warnings }} nhắc tư thế · {{ activity[c.id].summary.attention_warnings }} nhắc tập trung ·
-            {{ activity[c.id].summary.ai_interactions }} lần hỏi AI
-          </p>
-          <ul class="mt-2 divide-y divide-slate-100 text-sm">
-            <li v-for="e in activity[c.id].events" :key="e.id" class="flex flex-wrap gap-x-3 py-1.5">
-              <span class="shrink-0 text-xs text-slate-400">{{ e.timestamp }}</span>
-              <span class="font-medium">{{ e.category_name }}</span>
-              <span class="min-w-0 break-words text-slate-500">{{ e.detail }}</span>
-            </li>
-          </ul>
-        </template>
-        <p v-else class="mt-1 text-sm text-slate-400">
+      <!-- Tab: thống kê / bài tập / hoạt động -->
+      <div class="mt-4 flex gap-1 overflow-x-auto border-b border-slate-200" role="tablist">
+        <button v-for="t in TABS" :key="t.key" role="tab" :data-tab="t.key" :aria-selected="(tab[c.id] ?? 'stats') === t.key"
+          :class="(tab[c.id] ?? 'stats') === t.key ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800'"
+          class="-mb-px shrink-0 border-b-2 px-3 py-2 text-sm font-medium" @click="tab[c.id] = t.key">
+          {{ t.label }}
+          <span v-if="t.key === 'homework' && pendingCount(c.id)" class="ml-1 rounded-full bg-rose-500 px-1.5 text-[11px] font-semibold text-white">{{ pendingCount(c.id) }}</span>
+        </button>
+      </div>
+
+      <section v-if="(tab[c.id] ?? 'stats') === 'stats'" class="mt-3" data-part="stats">
+        <ChildStatsPanel v-if="stats[c.id]" :stats="stats[c.id]" :has-robot="Boolean(c.robot)" />
+      </section>
+
+      <section v-else-if="tab[c.id] === 'homework'" class="mt-3" data-part="homework">
+        <ul v-if="homework[c.id]?.length" class="divide-y divide-slate-100">
+          <li v-for="h in homework[c.id]" :key="h.id" :data-homework="h.title" class="flex items-start gap-3 py-2.5">
+            <input type="checkbox" :checked="h.done" :disabled="busy" :aria-label="`Con đã làm xong: ${h.title}`"
+              class="mt-1 size-4 shrink-0 accent-emerald-600" @change="toggleDone(c, h)" />
+            <div class="min-w-0 flex-1">
+              <p :class="h.done ? 'text-slate-400 line-through' : 'font-medium'">{{ h.title }}</p>
+              <p v-if="h.description" class="break-words text-sm text-slate-500">{{ h.description }}</p>
+              <p class="mt-0.5 text-xs text-slate-400">
+                Lớp {{ h.class_name }}
+                <template v-if="h.due_date"> · hạn
+                  <span :class="isOverdue(h.due_date, h.done) ? 'font-semibold text-rose-600' : ''">{{ shortDate(h.due_date) }}{{ isOverdue(h.due_date, h.done) ? ' (quá hạn)' : '' }}</span>
+                </template>
+              </p>
+            </div>
+            <span :class="h.done ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'"
+              class="shrink-0 rounded-md px-2 py-0.5 text-xs font-semibold">{{ h.done ? 'Đã xong' : 'Chưa xong' }}</span>
+          </li>
+        </ul>
+        <p v-else class="text-sm text-slate-400">
+          {{ c.classes.length ? 'Giáo viên chưa giao bài tập nào.' : 'Cho con vào lớp (nhập mã lớp ở trên) để nhận bài tập từ giáo viên.' }}
+        </p>
+      </section>
+
+      <section v-else class="mt-3" data-part="activity">
+        <ul v-if="activity[c.id]?.events.length" class="divide-y divide-slate-100 text-sm">
+          <li v-for="e in activity[c.id].events" :key="e.id" class="flex flex-wrap gap-x-3 py-1.5">
+            <span class="shrink-0 text-xs text-slate-400">{{ e.timestamp }}</span>
+            <span class="font-medium">{{ e.category_name }}</span>
+            <span class="min-w-0 break-words text-slate-500">{{ e.detail }}</span>
+          </li>
+        </ul>
+        <p v-else class="text-sm text-slate-400">
           {{ c.robot ? 'Chưa có hoạt động nào từ robot.' : 'Ghép robot để xem hoạt động học của con.' }}
         </p>
       </section>

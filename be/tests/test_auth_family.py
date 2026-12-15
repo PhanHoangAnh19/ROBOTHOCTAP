@@ -102,3 +102,77 @@ def test_family_endpoints_require_login(client):
     assert client.get("/api/v1/students").status_code == 401
     assert client.get("/api/v1/classes").status_code == 401
     assert client.get("/api/v1/student-events").status_code == 401
+
+
+def test_admin_views_classes_but_cannot_change_them(client, db, admin):
+    admin_h, _ = admin
+    teacher, parent = login_as(client, db, "giao_vien"), login_as(client, db, "phu_huynh")
+    assert client.post("/api/v1/classes", headers=admin_h, json={"name": "4B"}).status_code == 403
+    klass = client.post("/api/v1/classes", headers=teacher, json={"name": "4B"}).json()
+    child = client.post("/api/v1/students", headers=parent, json={"nickname": "Su", "grade": 4}).json()
+    client.post(f"/api/v1/students/{child['id']}/classes", headers=parent, json={"join_code": klass["join_code"]})
+
+    assert any(c["id"] == klass["id"] for c in client.get("/api/v1/classes", headers=admin_h).json())
+    assert [s["nickname"] for s in client.get(f"/api/v1/classes/{klass['id']}/students", headers=admin_h).json()] == ["Su"]
+    assert client.get(f"/api/v1/classes/{klass['id']}/homework", headers=admin_h).status_code == 200
+    assert client.post(f"/api/v1/classes/{klass['id']}/code", headers=admin_h).status_code == 403
+    assert client.delete(f"/api/v1/classes/{klass['id']}", headers=admin_h).status_code == 403
+    assert client.delete(f"/api/v1/students/{child['id']}/classes/{klass['id']}", headers=admin_h).status_code == 403
+    assert client.post(f"/api/v1/classes/{klass['id']}/homework", headers=admin_h, json={"title": "x"}).status_code == 403
+    assert client.get("/api/v1/classes", headers=teacher).json()[0]["student_count"] == 1
+
+
+def test_homework_assigned_by_teacher_and_marked_by_parent(client, db):
+    teacher, other_teacher = login_as(client, db, "giao_vien"), login_as(client, db, "giao_vien")
+    parent, other_parent = login_as(client, db, "phu_huynh"), login_as(client, db, "phu_huynh")
+    klass = client.post("/api/v1/classes", headers=teacher, json={"name": "2C"}).json()
+    child = client.post("/api/v1/students", headers=parent, json={"nickname": "Mít", "grade": 2}).json()
+    hw_url = f"/api/v1/classes/{klass['id']}/homework"
+
+    assert client.post(hw_url, headers=teacher, json={"title": "Ảnh", "description": "data:image/png;base64,AAAA"}).status_code == 422
+    assert client.post(hw_url, headers=other_teacher, json={"title": "Bài 1"}).status_code == 404
+    hw = client.post(hw_url, headers=teacher, json={"title": " Bài 1 ", "description": "Trang 12", "due_date": "2026-12-20"}).json()
+    assert hw["title"] == "Bài 1" and hw["due_date"] == "2026-12-20" and hw["done_students"] == []
+
+    # Chưa vào lớp -> chưa có bài; vào lớp rồi mới thấy
+    assert client.get(f"/api/v1/students/{child['id']}/homework", headers=parent).json() == []
+    assert client.put(f"/api/v1/students/{child['id']}/homework/{hw['id']}", headers=parent, json={"done": True}).status_code == 404
+    client.post(f"/api/v1/students/{child['id']}/classes", headers=parent, json={"join_code": klass["join_code"]})
+    items = client.get(f"/api/v1/students/{child['id']}/homework", headers=parent).json()
+    assert [(i["title"], i["class_name"], i["done"]) for i in items] == [("Bài 1", "2C", False)]
+
+    # Phụ huynh khác / giáo viên không đánh dấu thay được
+    assert client.put(f"/api/v1/students/{child['id']}/homework/{hw['id']}", headers=other_parent, json={"done": True}).status_code == 404
+    assert client.put(f"/api/v1/students/{child['id']}/homework/{hw['id']}", headers=teacher, json={"done": True}).status_code == 403
+    assert client.put(f"/api/v1/students/{child['id']}/homework/{hw['id']}", headers=parent, json={"done": True}).status_code == 200
+    assert client.get(f"/api/v1/students/{child['id']}/homework", headers=parent).json()[0]["done"] is True
+    listed = client.get(hw_url, headers=teacher).json()[0]
+    assert listed["done_students"] == ["Mít"] and listed["student_count"] == 1
+    assert client.get("/api/v1/homework", headers=teacher).json()[0]["id"] == hw["id"]
+    assert client.get("/api/v1/homework", headers=other_teacher).json() == []
+
+    client.put(f"/api/v1/students/{child['id']}/homework/{hw['id']}", headers=parent, json={"done": False})
+    assert client.get(hw_url, headers=teacher).json()[0]["done_students"] == []
+    assert client.delete(f"/api/v1/homework/{hw['id']}", headers=other_teacher).status_code == 404
+    assert client.delete(f"/api/v1/homework/{hw['id']}", headers=teacher).status_code == 200
+    assert client.get(f"/api/v1/students/{child['id']}/homework", headers=parent).json() == []
+
+
+def test_student_warning_stats_only_for_own_child(client, db, admin):
+    admin_h, _ = admin
+    parent, other_parent = login_as(client, db, "phu_huynh"), login_as(client, db, "phu_huynh")
+    teacher = login_as(client, db, "giao_vien")
+    child = client.post("/api/v1/students", headers=parent, json={"nickname": "Tôm", "grade": 1}).json()
+    robot, robot_h = make_robot(client, admin_h)
+    code = client.get(f"/api/v1/devices/{robot['id']}", headers=admin_h).json()["pair_code"]
+    client.post(f"/api/v1/students/{child['id']}/robot", headers=parent, json={"pair_code": code})
+    for kind in ("TU_THE_CO", "TU_THE_CO", "TU_THE_VAI", "MAT_TAP_TRUNG"):
+        client.post("/api/v1/sensor-event", headers=robot_h, json={"event_type": kind, "detail": "x"})
+
+    stats = client.get(f"/api/v1/students/{child['id']}/stats", headers=parent).json()
+    assert len(stats["days"]) == 7
+    assert stats["totals"] == {"neck": 2, "shoulder": 1, "distance": 0, "attention": 1, "ai": 0}
+    assert stats["days"][-1]["neck"] == 2  # hôm nay là ngày cuối
+    assert client.get(f"/api/v1/students/{child['id']}/stats", headers=other_parent).status_code == 404
+    assert client.get(f"/api/v1/students/{child['id']}/stats", headers=teacher).status_code == 404  # chưa vào lớp của GV
+    assert client.get(f"/api/v1/students/{child['id']}/stats?days=60", headers=parent).status_code == 422

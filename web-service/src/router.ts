@@ -14,16 +14,20 @@ declare module 'vue-router' {
 
 const STAFF: readonly Role[] = ['admin', 'giao_vien']
 
-/** Trang chủ theo vai trò: phụ huynh vào "Con của tôi", nhân viên vào "Tổng quan lớp". */
+const TEACHER: readonly Role[] = ['giao_vien']
+
+/** Trang chủ theo vai trò: giáo viên "Tổng quan lớp", phụ huynh "Con của tôi", admin "Quản trị". */
 export function homeFor(role: Role | null): string {
-  return role === 'phu_huynh' ? '/con-cua-toi' : '/'
+  if (role === 'phu_huynh') return '/con-cua-toi'
+  if (role === 'admin') return '/quan-tri'
+  return '/'
 }
 
 const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/dang-nhap', name: 'login', component: () => import('@/views/LoginView.vue'), meta: { public: true } },
-    { path: '/', name: 'overview', component: () => import('@/views/OverviewView.vue'), meta: { roles: STAFF } },
+    { path: '/', name: 'overview', component: () => import('@/views/OverviewView.vue'), meta: { roles: TEACHER } },
     { path: '/hoc-sinh', name: 'students', component: () => import('@/views/StudentsView.vue'), meta: { roles: STAFF } },
     { path: '/hoc-sinh/:id', name: 'student', component: () => import('@/views/StudentDetailView.vue'), props: true, meta: { roles: STAFF } },
     { path: '/con-cua-toi', name: 'children', component: () => import('@/views/ChildrenView.vue'), meta: { roles: ['phu_huynh'] } },

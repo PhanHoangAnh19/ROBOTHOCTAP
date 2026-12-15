@@ -1,12 +1,15 @@
 <script setup lang="ts">
 // Trang giáo viên: tạo lớp, gửi mã lớp cho phụ huynh, xem các bé đã vào lớp và hoạt động gần đây của lớp.
-// Giáo viên chỉ thấy lớp của mình (admin thấy mọi lớp) — backend lọc theo tài khoản.
-import { computed, onMounted, ref } from 'vue'
-import { Copy, GraduationCap, Plus, RefreshCw, RotateCw, Trash2, UserMinus } from 'lucide-vue-next'
+// Giáo viên chỉ thấy lớp của mình; admin xem được mọi lớp nhưng KHÔNG tạo / sửa / xóa (backend trả 403).
+// Giáo viên giao bài tập cho cả lớp và xem bé nào đã làm xong (phụ huynh đánh dấu).
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ClipboardList, Copy, GraduationCap, Plus, RefreshCw, RotateCw, Trash2, UserMinus } from 'lucide-vue-next'
+import { auth } from '@/stores/auth'
 import { AdminApiError } from '@/api/admin'
 import {
-  classStudents, createClass, deleteClass, leaveClass, listClasses, renewClassCode, studentEvents,
-  type SchoolClass, type Student, type StudentEvent,
+  classHomework, classStudents, createClass, createHomework, deleteClass, deleteHomework, isOverdue, leaveClass,
+  listClasses, renewClassCode, shortDate, studentEvents,
+  type Homework, type SchoolClass, type Student, type StudentEvent,
 } from '@/api/family'
 
 type Notice = { kind: 'ok' | 'error'; text: string } | null
@@ -19,6 +22,10 @@ const loading = ref(true)
 const busy = ref(false)
 const notice = ref<Notice>(null)
 const newName = ref('')
+const homework = ref<Homework[]>([])
+const hwForm = reactive({ title: '', description: '', due_date: '' })
+/** Admin chỉ xem */
+const readOnly = computed(() => auth.role === 'admin')
 
 const selected = computed(() => classes.value.find((c) => c.id === selectedId.value) ?? null)
 const classEvents = computed(() => {
@@ -31,11 +38,15 @@ const errorText = (err: unknown) => (err instanceof AdminApiError ? err.message 
 async function loadClass() {
   if (selectedId.value === null) {
     students.value = []
+    homework.value = []
     return
   }
-  const [list, ev] = await Promise.all([classStudents(selectedId.value), studentEvents(undefined, 100)])
+  const [list, ev, hw] = await Promise.all([
+    classStudents(selectedId.value), studentEvents(undefined, 100), classHomework(selectedId.value),
+  ])
   students.value = list
   events.value = ev.events
+  homework.value = hw
 }
 
 async function load() {
@@ -119,6 +130,22 @@ function removeStudent(s: Student) {
   run(() => leaveClass(s.id, selected.value!.id), `Đã xóa "${s.nickname}" khỏi lớp ${className}`)
 }
 
+async function addHomework() {
+  if (!selected.value) return
+  const title = hwForm.title.trim()
+  if (!title) return (notice.value = { kind: 'error', text: 'Nhập tên bài tập' })
+  const ok = await run(
+    () => createHomework(selected.value!.id, { title, description: hwForm.description.trim(), due_date: hwForm.due_date || null }),
+    `Đã giao bài "${title}" cho lớp ${selected.value.name}`,
+  )
+  if (ok) Object.assign(hwForm, { title: '', description: '', due_date: '' })
+}
+
+function removeHomework(h: Homework) {
+  if (!confirm(`Xóa bài tập "${h.title}"? Đánh dấu "đã xong" của phụ huynh cũng bị xóa.`)) return
+  run(() => deleteHomework(h.id), `Đã xóa bài "${h.title}"`)
+}
+
 onMounted(load)
 </script>
 
@@ -126,13 +153,16 @@ onMounted(load)
   <div class="mx-auto max-w-5xl space-y-5 p-4 sm:p-6 lg:p-8">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h1 class="text-2xl font-bold tracking-tight">Lớp của tôi</h1>
-        <p class="mt-1 text-sm text-slate-500">Tạo lớp rồi gửi <b>mã lớp</b> cho phụ huynh; phụ huynh nhập mã ở trang "Con của tôi" để con vào lớp.</p>
+        <h1 class="text-2xl font-bold tracking-tight">{{ readOnly ? 'Lớp học' : 'Lớp của tôi' }}</h1>
+        <p v-if="readOnly" class="mt-1 text-sm text-slate-500" data-readonly-note>
+          Chế độ xem của quản trị viên: xem được mọi lớp, học sinh và bài tập; chỉ giáo viên của lớp mới tạo, sửa, xóa.
+        </p>
+        <p v-else class="mt-1 text-sm text-slate-500">Tạo lớp rồi gửi <b>mã lớp</b> cho phụ huynh; phụ huynh nhập mã ở trang "Con của tôi" để con vào lớp.</p>
       </div>
       <button class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" aria-label="Tải lại" @click="load"><RefreshCw class="size-4" /></button>
     </div>
 
-    <form class="flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-4" data-form="add-class" @submit.prevent="addClass">
+    <form v-if="!readOnly" class="flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-4" data-form="add-class" @submit.prevent="addClass">
       <input v-model="newName" maxlength="40" placeholder="Tên lớp, vd 3A" aria-label="Tên lớp mới"
         class="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-500 sm:w-auto sm:flex-1" />
       <button type="submit" :disabled="busy"
@@ -147,7 +177,7 @@ onMounted(load)
 
     <p v-if="loading && !classes.length" class="py-8 text-center text-sm text-slate-400">Đang tải...</p>
     <p v-else-if="!classes.length" class="rounded-2xl border border-dashed border-slate-300 py-10 text-center text-sm text-slate-500">
-      Chưa có lớp nào. Tạo lớp ở ô phía trên.
+      {{ readOnly ? 'Chưa có giáo viên nào tạo lớp.' : 'Chưa có lớp nào. Tạo lớp ở ô phía trên.' }}
     </p>
 
     <div v-else class="grid gap-5 lg:grid-cols-[16rem_1fr]">
@@ -170,14 +200,14 @@ onMounted(load)
             <h2 class="text-lg font-semibold">Lớp {{ selected.name }}</h2>
             <p class="text-xs text-slate-500">Giáo viên: {{ selected.teacher_username }}</p>
           </div>
-          <button :disabled="busy" aria-label="Xóa lớp" class="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50" @click="removeClass(selected)"><Trash2 class="size-4" /></button>
+          <button v-if="!readOnly" :disabled="busy" aria-label="Xóa lớp" class="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50" @click="removeClass(selected)"><Trash2 class="size-4" /></button>
         </div>
 
         <div class="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 p-3">
           <span class="text-sm text-slate-600">Mã lớp</span>
           <span class="rounded-lg bg-white px-3 py-1 font-mono text-lg font-semibold tracking-[0.2em] ring-1 ring-slate-200" data-join-code>{{ selected.join_code }}</span>
-          <button class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-sm text-brand-700 hover:bg-brand-50" @click="copyCode(selected)"><Copy class="size-4" /> Sao chép</button>
-          <button :disabled="busy" class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-sm text-slate-600 hover:bg-slate-200" @click="renew(selected)"><RotateCw class="size-4" /> Đổi mã</button>
+          <button v-if="!readOnly" class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-sm text-brand-700 hover:bg-brand-50" @click="copyCode(selected)"><Copy class="size-4" /> Sao chép</button>
+          <button v-if="!readOnly" :disabled="busy" class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-sm text-slate-600 hover:bg-slate-200" @click="renew(selected)"><RotateCw class="size-4" /> Đổi mã</button>
         </div>
 
         <div>
@@ -185,10 +215,43 @@ onMounted(load)
           <ul v-if="students.length" class="mt-2 divide-y divide-slate-100">
             <li v-for="s in students" :key="s.id" :data-student="s.nickname" class="flex items-center justify-between gap-2 py-2 text-sm">
               <span><b>{{ s.nickname }}</b> <span class="text-slate-500">· lớp {{ s.grade }} · {{ s.robot ? 'có robot' : 'chưa ghép robot' }}</span></span>
-              <button :disabled="busy" :aria-label="`Xóa ${s.nickname} khỏi lớp`" class="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600" @click="removeStudent(s)"><UserMinus class="size-4" /></button>
+              <button v-if="!readOnly" :disabled="busy" :aria-label="`Xóa ${s.nickname} khỏi lớp`" class="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600" @click="removeStudent(s)"><UserMinus class="size-4" /></button>
             </li>
           </ul>
           <p v-else class="mt-2 text-sm text-slate-400">Chưa có bé nào. Gửi mã lớp cho phụ huynh để con vào lớp.</p>
+        </div>
+
+        <div data-part="homework">
+          <h3 class="flex items-center gap-1.5 text-sm font-medium"><ClipboardList class="size-4 text-brand-600" /> Bài tập ({{ homework.length }})</h3>
+          <form v-if="!readOnly" class="mt-2 grid gap-2 sm:grid-cols-[1fr_auto]" data-form="add-homework" @submit.prevent="addHomework">
+            <input v-model="hwForm.title" maxlength="80" placeholder="Tên bài, vd Toán trang 12 bài 1–3" aria-label="Tên bài tập"
+              class="rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-500" />
+            <input v-model="hwForm.due_date" type="date" aria-label="Hạn nộp"
+              class="rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-500" />
+            <textarea v-model="hwForm.description" maxlength="1000" rows="2" placeholder="Mô tả / hướng dẫn (không bắt buộc)" aria-label="Mô tả bài tập"
+              class="rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-500" />
+            <button type="submit" :disabled="busy"
+              class="inline-flex items-center justify-center gap-1.5 self-start rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-60">
+              <Plus class="size-4" /> Giao bài
+            </button>
+          </form>
+          <ul v-if="homework.length" class="mt-2 divide-y divide-slate-100">
+            <li v-for="h in homework" :key="h.id" :data-homework="h.title" class="flex items-start gap-3 py-2.5 text-sm">
+              <div class="min-w-0 flex-1">
+                <p class="font-medium">{{ h.title }}</p>
+                <p v-if="h.description" class="break-words text-slate-500">{{ h.description }}</p>
+                <p class="mt-0.5 text-xs text-slate-400">
+                  <template v-if="h.due_date">Hạn
+                    <span :class="isOverdue(h.due_date) ? 'font-semibold text-rose-600' : ''">{{ shortDate(h.due_date) }}</span> ·
+                  </template>
+                  <span data-done-count>{{ h.done_students.length }}/{{ h.student_count }} bé đã xong</span>
+                  <template v-if="h.done_students.length">: {{ h.done_students.join(', ') }}</template>
+                </p>
+              </div>
+              <button v-if="!readOnly" :disabled="busy" :aria-label="`Xóa bài ${h.title}`" class="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600" @click="removeHomework(h)"><Trash2 class="size-4" /></button>
+            </li>
+          </ul>
+          <p v-else class="mt-2 text-sm text-slate-400">Chưa giao bài tập nào.</p>
         </div>
 
         <div>

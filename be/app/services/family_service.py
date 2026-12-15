@@ -1,6 +1,6 @@
 # Tầng service: phụ huynh quản lý hồ sơ con, ghép robot, cho con vào lớp bằng mã lớp; giáo viên quản lý lớp.
 # Quy tắc riêng tư: phụ huynh chỉ thấy con mình, giáo viên chỉ thấy bé trong lớp mình; không thuộc quyền -> 404
-# (không tiết lộ bé / lớp đó có tồn tại hay không).
+# (không tiết lộ bé / lớp đó có tồn tại hay không). Admin chỉ XEM lớp / bài tập, không tạo / sửa / xóa.
 import secrets
 
 from app.common.exceptions import BusinessError
@@ -94,11 +94,11 @@ def join_class(connection, session, student_id, join_code):
 
 
 def leave_class(connection, session, student_id, class_id):
-    """Phụ huynh rút con khỏi lớp, hoặc giáo viên của lớp / admin xóa bé khỏi lớp."""
+    """Phụ huynh rút con khỏi lớp, hoặc giáo viên của lớp xóa bé khỏi lớp (admin chỉ xem, không xóa)."""
     role, me = session["role"], session["account_id"]
     student, klass = repo.get_student(connection, student_id), repo.get_class(connection, class_id)
     allowed = student and klass and (
-        role == "admin" or (role == "phu_huynh" and student["parent_id"] == me)
+        (role == "phu_huynh" and student["parent_id"] == me)
         or (role == "giao_vien" and klass["teacher_id"] == me))
     if not allowed:
         raise BusinessError("not_found", _NOT_FOUND)
@@ -117,9 +117,11 @@ def list_classes(connection, session):
     return [_public_class(r) for r in rows]
 
 
-def _own_class(connection, session, class_id):
+def _own_class(connection, session, class_id, manage=False):
+    """Xem: giáo viên của lớp hoặc admin. Quản lý (manage=True): chỉ giáo viên của lớp."""
     row = repo.get_class(connection, class_id)
-    if not row or (session["role"] != "admin" and row["teacher_id"] != session["account_id"]):
+    is_teacher = row is not None and row["teacher_id"] == session["account_id"]
+    if not row or not (is_teacher or (session["role"] == "admin" and not manage)):
         raise BusinessError("not_found", _NOT_FOUND)
     return row
 
@@ -130,13 +132,13 @@ def create_class(connection, session, data):
 
 
 def new_class_code(connection, session, class_id):
-    _own_class(connection, session, class_id)
+    _own_class(connection, session, class_id, manage=True)
     repo.set_class_code(connection, class_id, _new_join_code(connection))
     return _public_class(repo.get_class(connection, class_id))
 
 
 def delete_class(connection, session, class_id):
-    _own_class(connection, session, class_id)
+    _own_class(connection, session, class_id, manage=True)
     repo.delete_class(connection, class_id)
     return {"status": "ok"}
 
@@ -170,3 +172,72 @@ def student_events(connection, session, student_id=None, limit=50):
         "ai_interactions": sum(r["event_type"] in _AI_TYPES for r in rows),
     }
     return {"summary": summary, "events": rows}
+
+
+# ── Bài tập ────────────────────────────────────────────────────────────────
+_HOMEWORK_FIELDS = ("id", "class_id", "class_name", "title", "description", "due_date", "created_at")
+
+
+def _public_homework(row):
+    data = {k: row[k] for k in _HOMEWORK_FIELDS}
+    data.update(student_count=row["student_count"], done_students=row["done_students"])
+    return data
+
+
+def list_homework(connection, session):
+    rows = (repo.all_homework(connection) if session["role"] == "admin"
+            else repo.homework_of_teacher(connection, session["account_id"]))
+    return [_public_homework(r) for r in rows]
+
+
+def class_homework(connection, session, class_id):
+    _own_class(connection, session, class_id)
+    return [_public_homework(r) for r in repo.homework_of_class(connection, class_id)]
+
+
+def create_homework(connection, session, class_id, data):
+    _own_class(connection, session, class_id, manage=True)
+    homework_id = repo.insert_homework(connection, class_id, data["title"].strip(),
+                                       data["description"].strip(), data["due_date"])
+    return _public_homework(repo.get_homework(connection, homework_id))
+
+
+def delete_homework(connection, session, homework_id):
+    row = repo.get_homework(connection, homework_id)
+    if not row or row["teacher_id"] != session["account_id"]:
+        raise BusinessError("not_found", _NOT_FOUND)
+    repo.delete_homework(connection, homework_id)
+    return {"status": "ok"}
+
+
+def student_homework(connection, session, student_id):
+    _own_student(connection, session, student_id)
+    return [{**{k: r[k] for k in _HOMEWORK_FIELDS}, "done": r["done_at"] is not None, "done_at": r["done_at"]}
+            for r in repo.homework_of_student(connection, student_id)]
+
+
+def mark_homework(connection, session, student_id, homework_id, done):
+    _own_student(connection, session, student_id)
+    if not repo.student_has_homework(connection, student_id, homework_id):
+        raise BusinessError("not_found", _NOT_FOUND)
+    repo.set_homework_done(connection, homework_id, student_id, done)
+    return {"status": "ok"}
+
+
+# ── Thống kê cảnh báo của một bé ───────────────────────────────────────────
+def _can_view_student(connection, session, student_id):
+    student = repo.get_student(connection, student_id)
+    role, me = session["role"], session["account_id"]
+    if not student or not (
+        role == "admin" or (role == "phu_huynh" and student["parent_id"] == me)
+        or (role == "giao_vien" and repo.teaches_student(connection, me, student_id))):
+        raise BusinessError("not_found", _NOT_FOUND)
+    return student
+
+
+def student_stats(connection, session, student_id, days=7):
+    _can_view_student(connection, session, student_id)
+    rows = repo.student_stats(connection, student_id, days, get_settings().timezone)
+    keys = ("neck", "shoulder", "distance", "attention", "ai")
+    totals = {k: sum(r[k] for r in rows) for k in keys}
+    return {"days": [{"day": r["day"], **{k: r[k] for k in keys}} for r in rows], "totals": totals}

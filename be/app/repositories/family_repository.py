@@ -136,3 +136,94 @@ def scoped_events(connection, scope_sql, params, limit):
         f"WHERE {scope_sql} ORDER BY e.event_id DESC LIMIT %s",
         (*params, limit),
     ).fetchall()
+
+
+# ── Bài tập ────────────────────────────────────────────────────────────────
+_HOMEWORK = (
+    "h.homework_id AS id, h.class_id, c.class_name, h.title, h.description, h.due_date, h.created_at, "
+    "(SELECT COUNT(*) FROM class_students cs WHERE cs.class_id = h.class_id) AS student_count, "
+    "COALESCE((SELECT json_agg(s.nickname ORDER BY s.nickname) FROM homework_done d "
+    "          JOIN students s ON s.student_id = d.student_id "
+    "          JOIN class_students cs ON cs.student_id = d.student_id AND cs.class_id = h.class_id "
+    "          WHERE d.homework_id = h.homework_id), '[]'::json) AS done_students "
+    "FROM homework h JOIN classes c ON c.class_id = h.class_id"
+)
+
+
+def insert_homework(connection, class_id, title, description, due_date):
+    return connection.execute(
+        "INSERT INTO homework (class_id, title, description, due_date) VALUES (%s, %s, %s, %s) RETURNING homework_id",
+        (class_id, title, description, due_date),
+    ).fetchone()["homework_id"]
+
+
+def get_homework(connection, homework_id):
+    return connection.execute(f"SELECT c.teacher_account_id AS teacher_id, {_HOMEWORK} WHERE h.homework_id = %s",
+                              (homework_id,)).fetchone()
+
+
+def homework_of_class(connection, class_id):
+    return connection.execute(f"SELECT {_HOMEWORK} WHERE h.class_id = %s ORDER BY h.due_date NULLS LAST, h.homework_id DESC",
+                              (class_id,)).fetchall()
+
+
+def homework_of_teacher(connection, teacher_id):
+    return connection.execute(
+        f"SELECT {_HOMEWORK} WHERE c.teacher_account_id = %s ORDER BY h.due_date NULLS LAST, h.homework_id DESC",
+        (teacher_id,)).fetchall()
+
+
+def all_homework(connection):
+    return connection.execute(f"SELECT {_HOMEWORK} ORDER BY h.due_date NULLS LAST, h.homework_id DESC").fetchall()
+
+
+def delete_homework(connection, homework_id):
+    connection.execute("DELETE FROM homework WHERE homework_id = %s", (homework_id,))
+
+
+def homework_of_student(connection, student_id):
+    """Bài tập của mọi lớp bé đang học, kèm cờ bé đã làm xong."""
+    return connection.execute(
+        "SELECT h.homework_id AS id, h.class_id, c.class_name, h.title, h.description, h.due_date, h.created_at, "
+        "d.done_at FROM homework h JOIN classes c ON c.class_id = h.class_id "
+        "JOIN class_students cs ON cs.class_id = h.class_id AND cs.student_id = %s "
+        "LEFT JOIN homework_done d ON d.homework_id = h.homework_id AND d.student_id = %s "
+        "ORDER BY (d.done_at IS NOT NULL), h.due_date NULLS LAST, h.homework_id DESC",
+        (student_id, student_id),
+    ).fetchall()
+
+
+def student_has_homework(connection, student_id, homework_id):
+    return connection.execute(
+        "SELECT 1 AS ok FROM homework h JOIN class_students cs ON cs.class_id = h.class_id "
+        "WHERE h.homework_id = %s AND cs.student_id = %s", (homework_id, student_id),
+    ).fetchone() is not None
+
+
+def set_homework_done(connection, homework_id, student_id, done):
+    if done:
+        connection.execute("INSERT INTO homework_done (homework_id, student_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                           (homework_id, student_id))
+    else:
+        connection.execute("DELETE FROM homework_done WHERE homework_id = %s AND student_id = %s",
+                           (homework_id, student_id))
+
+
+# ── Thống kê cảnh báo của một bé ───────────────────────────────────────────
+def student_stats(connection, student_id, days, timezone_name):
+    """Đếm theo loại sự kiện trong `days` ngày gần nhất (theo giờ địa phương), kèm chuỗi theo từng ngày."""
+    rows = connection.execute(
+        "WITH d AS (SELECT generate_series((now() AT TIME ZONE %(tz)s)::date - (%(days)s - 1), "
+        "                                   (now() AT TIME ZONE %(tz)s)::date, interval '1 day')::date AS day) "
+        "SELECT d.day, "
+        "  COUNT(e.event_id) FILTER (WHERE e.event_kind = 'TU_THE_CO') AS neck, "
+        "  COUNT(e.event_id) FILTER (WHERE e.event_kind = 'TU_THE_VAI') AS shoulder, "
+        "  COUNT(e.event_id) FILTER (WHERE e.event_kind = 'KHOANG_CACH_MAT') AS distance, "
+        "  COUNT(e.event_id) FILTER (WHERE e.event_kind = 'MAT_TAP_TRUNG') AS attention, "
+        "  COUNT(e.event_id) FILTER (WHERE e.event_kind IN ('GIAI_TOAN', 'DAY_HOC', 'THAC_MAC')) AS ai "
+        "FROM d LEFT JOIN learning_events e ON e.student_id = %(sid)s "
+        "  AND (e.occurred_at AT TIME ZONE %(tz)s)::date = d.day "
+        "GROUP BY d.day ORDER BY d.day",
+        {"tz": timezone_name, "days": days, "sid": student_id},
+    ).fetchall()
+    return rows

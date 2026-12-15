@@ -14,22 +14,22 @@ const router = useRouter()
 const { state } = useRobotEvents()
 
 const attentionCount = computed(() => STUDENTS.filter(needsAttention).length)
-const pendingHomework = computed(() => STUDENTS.filter((s) => s.homeworkDone < s.homeworkTotal).length)
 
 const STAFF: readonly Role[] = ['admin', 'giao_vien']
 const ADMIN: readonly Role[] = ['admin']
 const PARENT: readonly Role[] = ['phu_huynh']
+const TEACHER: readonly Role[] = ['giao_vien']
 const isStaff = computed(() => canAccess(STAFF))
 
 // Mục menu theo vai trò (khớp meta.roles trong router.ts): phụ huynh chỉ thấy "Con của tôi".
 const nav = computed(() =>
   [
     { to: '/con-cua-toi', label: 'Con của tôi', icon: Heart, roles: PARENT },
-    { to: '/', label: 'Tổng quan lớp', icon: LayoutDashboard, roles: STAFF },
-    { to: '/lop-hoc', label: 'Lớp của tôi', icon: GraduationCap, roles: STAFF },
+    { to: '/', label: 'Tổng quan lớp', icon: LayoutDashboard, roles: TEACHER },
+    { to: '/lop-hoc', label: auth.role === 'admin' ? 'Lớp học' : 'Lớp của tôi', icon: GraduationCap, roles: STAFF },
     { to: '/hoc-sinh', label: 'Học sinh', icon: Users, badge: attentionCount.value, roles: STAFF },
     { to: '/bai-hoc', label: 'Nội dung bài học', icon: BookOpen, roles: STAFF },
-    { to: '/bai-tap', label: 'Bài tập', icon: ClipboardList, badge: pendingHomework.value, roles: STAFF },
+    { to: '/bai-tap', label: 'Bài tập', icon: ClipboardList, roles: STAFF },
     { to: '/ai-chi-phi', label: 'AI & Chi phí', icon: Bot, roles: STAFF },
     { to: '/quan-tri', label: 'Quản trị', icon: ShieldCheck, roles: ADMIN },
   ].filter((item) => canAccess(item.roles)),
