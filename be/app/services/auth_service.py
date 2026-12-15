@@ -18,11 +18,16 @@ def _secret():
     return secret
 
 
-def _tokens(account_id, session_id, refresh_id, expires_at):
+# Vai trò tài khoản (E5). Claim "role" trong access token chỉ để giao diện đọc nhanh;
+# quyền thật luôn lấy từ database ở mỗi request (đổi vai trò có hiệu lực ngay).
+ROLES = ("admin", "giao_vien", "phu_huynh")
+
+
+def _tokens(account_id, session_id, refresh_id, expires_at, role):
     now = utc_now()
     common = {"sub": str(account_id), "sid": session_id, "iat": now}
     return {
-        "access_token": jwt.encode({**common, "type": "access", "exp": now + timedelta(
+        "access_token": jwt.encode({**common, "type": "access", "role": role, "exp": now + timedelta(
             minutes=get_settings().access_token_minutes)}, _secret(), algorithm="HS256"),
         "refresh_token": jwt.encode({**common, "type": "refresh", "jti": refresh_id,
                                      "exp": expires_at}, _secret(), algorithm="HS256"),
@@ -30,12 +35,18 @@ def _tokens(account_id, session_id, refresh_id, expires_at):
     }
 
 
-def seed_admin(connection, username, password):
+def seed_admin(connection, username, password, role="admin"):
+    if role not in ROLES:
+        raise BusinessError("invalid", f"Vai trò phải là một trong: {', '.join(ROLES)}")
     if repository.find_by_username(connection, username):
         raise BusinessError("conflict", "Tài khoản đã tồn tại")
     if not username or len(password) < 8:
         raise BusinessError("invalid", "Tên không được trống, mật khẩu phải có ít nhất 8 ký tự")
-    return repository.insert(connection, username, hash_password(password))
+    return repository.insert(connection, username, hash_password(password), role)
+
+
+def me(session):
+    return {"id": session["account_id"], "username": session["login_name"], "role": session["role"]}
 
 
 def login(connection, username, password):
@@ -46,7 +57,7 @@ def login(connection, username, password):
     refresh_id = secrets.token_urlsafe(32)
     expires_at = utc_now() + timedelta(days=get_settings().refresh_token_days)
     session_id = repository.create_session(connection, admin["account_id"], token_hash(refresh_id), expires_at)
-    return _tokens(admin["account_id"], session_id, refresh_id, expires_at)
+    return _tokens(admin["account_id"], session_id, refresh_id, expires_at, admin["role"])
 
 
 def authenticate(connection, token, token_type="access"):
@@ -72,7 +83,7 @@ def refresh(connection, token):
     rotated = repository.rotate(connection, session["session_id"], token_hash(claims["jti"]), token_hash(refresh_id))
     if not rotated:
         raise BusinessError("unauthorized", "Refresh token đã được sử dụng")
-    return _tokens(session["account_id"], session["session_id"], refresh_id, session["expires_at"])
+    return _tokens(session["account_id"], session["session_id"], refresh_id, session["expires_at"], session["role"])
 
 
 def logout(connection, session_id):

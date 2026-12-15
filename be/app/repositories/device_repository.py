@@ -1,23 +1,32 @@
 # Tầng repository: CRUD robot và lưu bản băm token, không lưu token rõ.
+import secrets
+
+# Mã ghép robot 8 ký tự, bỏ các ký tự dễ nhầm (0/O, 1/I/L) để phụ huynh gõ tay không sai.
+_PAIR_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+_COLUMNS = ("robot_id AS id, robot_name AS name, robot_description AS description, is_active, created_at, "
+            "pair_code, (SELECT nickname FROM students s WHERE s.robot_id = robots.robot_id) AS student_nickname")
+
+
+def new_pair_code():
+    return "".join(secrets.choice(_PAIR_ALPHABET) for _ in range(8))
+
+
 def list_all(connection, limit, offset):
     return connection.execute(
-        "SELECT robot_id AS id, robot_name AS name, robot_description AS description, is_active, created_at "
-        "FROM robots ORDER BY robot_id LIMIT %s OFFSET %s",
+        f"SELECT {_COLUMNS} FROM robots ORDER BY robot_id LIMIT %s OFFSET %s",
         (limit, offset),
     ).fetchall()
 
 
 def get(connection, device_id):
-    return connection.execute(
-        "SELECT robot_id AS id, robot_name AS name, robot_description AS description, is_active, created_at "
-        "FROM robots WHERE robot_id = %s", (device_id,),
-    ).fetchone()
+    return connection.execute(f"SELECT {_COLUMNS} FROM robots WHERE robot_id = %s", (device_id,)).fetchone()
 
 
 def insert(connection, name, description, is_active):
     return connection.execute(
-        "INSERT INTO robots (robot_name, robot_description, is_active) VALUES (%s, %s, %s) RETURNING robot_id",
-        (name, description, is_active),
+        "INSERT INTO robots (robot_name, robot_description, is_active, pair_code) VALUES (%s, %s, %s, %s) "
+        "RETURNING robot_id",
+        (name, description, is_active, new_pair_code()),
     ).fetchone()["robot_id"]
 
 
@@ -42,4 +51,10 @@ def find_by_token(connection, access_token_digest):
     return connection.execute(
         "SELECT robot_id AS id, robot_name AS name FROM robots WHERE access_token_digest = %s AND is_active",
         (access_token_digest,),
+    ).fetchone()
+
+
+def find_by_pair_code(connection, pair_code):
+    return connection.execute(
+        "SELECT robot_id AS id, robot_name AS name, is_active FROM robots WHERE pair_code = %s", (pair_code,),
     ).fetchone()

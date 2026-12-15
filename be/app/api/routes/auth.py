@@ -3,7 +3,7 @@ from fastapi import APIRouter
 
 from app.api.dependencies import Admin, Connection
 from app.common.response import response
-from app.schemas.auth import LoginPayload, RefreshPayload, TokenResponse
+from app.schemas.auth import LoginPayload, MeResponse, RefreshPayload, TokenResponse
 from app.services import auth_service
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -22,3 +22,8 @@ def refresh(payload: RefreshPayload, connection: Connection):
 @router.post("/logout")
 def logout(connection: Connection, admin: Admin):
     return response(auth_service.logout(connection, admin["session_id"]))
+
+
+@router.get("/me", response_model=MeResponse)
+def me(admin: Admin):
+    return response(auth_service.me(admin))

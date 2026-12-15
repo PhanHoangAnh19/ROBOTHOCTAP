@@ -8,19 +8,26 @@ class BackendEventPublisher:
     Client bắn tín hiệu sự kiện & đồng bộ ngưỡng cấu hình từ AI Edge sang Backend FastAPI.
     - Endpoint sự kiện: POST http://127.0.0.1:8000/sensor-event
     - Endpoint cấu hình: GET  http://127.0.0.1:8000/api/v1/settings
+    - Có biến môi trường ROBOT_API_TOKEN (admin cấp ở trang Quản trị → Robot) thì gửi sự kiện / log LLM qua
+      /api/v1/... kèm "Authorization: Bearer <token>": backend gắn sự kiện với bé đã ghép robot này,
+      phụ huynh và giáo viên của bé mới xem được.
     Tuân thủ Luật bảo vệ dữ liệu trẻ em 2026 (Q11): 0 byte ảnh gửi qua sensor-event.
     """
 
     def __init__(
         self,
-        backend_url: str = "http://127.0.0.1:8000/sensor-event",
+        backend_url: str | None = None,
         settings_url: str = "http://127.0.0.1:8000/api/v1/settings",
-        llm_log_url: str = "http://127.0.0.1:8000/llm-log",
+        llm_log_url: str | None = None,
         send_cooldown: float = 3.0,
+        robot_token: str | None = None,
+        base_url: str = "http://127.0.0.1:8000",
     ):
-        self.backend_url = backend_url
+        self.robot_token = robot_token if robot_token is not None else os.environ.get("ROBOT_API_TOKEN", "")
+        prefix = f"{base_url}/api/v1" if self.robot_token else base_url
+        self.backend_url = backend_url or f"{prefix}/sensor-event"
         self.settings_url = settings_url
-        self.llm_log_url = llm_log_url
+        self.llm_log_url = llm_log_url or f"{prefix}/llm-log"
         self.send_cooldown = send_cooldown
         # Tách bộ đếm thời gian gửi theo từng khóa sự kiện riêng để Tư thế & Tập trung không chặn nhau
         self.last_sent_by_key: dict[str, float] = {}
@@ -68,6 +75,9 @@ class BackendEventPublisher:
 
         return defaults
 
+    def _device_headers(self) -> dict:
+        return {"Authorization": f"Bearer {self.robot_token}"} if self.robot_token else {}
+
     def _post_event(self, event_type: str, detail_msg: str, cooldown_key: str = None) -> bool:
         """Gửi 1 sự kiện đơn lẻ sang Backend với bộ chống lặp riêng theo từng loại lỗi."""
         key = cooldown_key or event_type
@@ -81,7 +91,7 @@ class BackendEventPublisher:
             "detail": detail_msg,
         }
         try:
-            res = requests.post(self.backend_url, json=payload, timeout=0.5)
+            res = requests.post(self.backend_url, json=payload, headers=self._device_headers(), timeout=0.5)
             if res.status_code == 200:
                 self.last_sent_by_key[key] = now
                 return True
@@ -158,7 +168,8 @@ class BackendEventPublisher:
             "latency_ms": latency_ms,
         }
         try:
-            return requests.post(self.llm_log_url, json=payload, timeout=2.0).status_code == 200
+            return requests.post(self.llm_log_url, json=payload, headers=self._device_headers(),
+                                 timeout=2.0).status_code == 200
         except Exception:
             return False
 

@@ -1,10 +1,9 @@
-// Trạng thái giao diện dùng chung: hộp thoại "Nạp bài học", bộ lọc lớp.
+// Trạng thái giao diện dùng chung: hộp thoại "Nạp bài học", menu điện thoại.
 import { reactive } from 'vue'
 
 export const ui = reactive({
   lessonDialogOpen: false,
   lessonAttachment: '' as string, // tên file kéo thả vào
-  classFilter: 'all' as 'all' | '5A',
   sidebarOpen: false, // menu trên điện thoại
 })
 
