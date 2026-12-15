@@ -42,3 +42,32 @@ def rotate(connection, session_id, old_hash, new_hash):
 
 def revoke(connection, session_id):
     connection.execute("UPDATE admin_login_sessions SET is_revoked = TRUE WHERE session_id = %s", (session_id,))
+
+
+# ── Quản lý tài khoản (trang Quản trị) ───────────────────────────────────────
+_ACCOUNT_COLUMNS = "account_id AS id, login_name AS username, account_role AS role, is_active"
+
+
+def list_accounts(connection, limit, offset):
+    return connection.execute(
+        f"SELECT {_ACCOUNT_COLUMNS} FROM admin_accounts ORDER BY account_id LIMIT %s OFFSET %s", (limit, offset),
+    ).fetchall()
+
+
+def get_account(connection, account_id):
+    return connection.execute(
+        f"SELECT {_ACCOUNT_COLUMNS} FROM admin_accounts WHERE account_id = %s", (account_id,),
+    ).fetchone()
+
+
+def update_account(connection, account_id, role, is_active):
+    connection.execute(
+        "UPDATE admin_accounts SET account_role = %s, is_active = %s WHERE account_id = %s",
+        (role, is_active, account_id),
+    )
+
+
+def count_active_admins(connection):
+    return connection.execute(
+        "SELECT COUNT(*) AS n FROM admin_accounts WHERE account_role = 'admin' AND is_active",
+    ).fetchone()["n"]
