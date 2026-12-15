@@ -89,3 +89,11 @@ def refresh(connection, token):
 def logout(connection, session_id):
     repository.revoke(connection, session_id)
     return {"status": "ok"}
+
+
+def register_parent(connection, username, password):
+    """Phụ huynh tự tạo tài khoản (vai trò luôn là phụ huynh) rồi đăng nhập luôn."""
+    if not get_settings().allow_parent_signup:
+        raise BusinessError("forbidden", "Đăng ký đang tắt, hãy liên hệ nhà trường để được cấp tài khoản")
+    seed_admin(connection, username, password, "phu_huynh")
+    return login(connection, username, password)

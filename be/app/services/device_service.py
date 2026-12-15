@@ -48,3 +48,24 @@ def authenticate(connection, token):
     if not device:
         raise BusinessError("unauthorized", "Token robot không hợp lệ")
     return device
+
+
+def claim_token(connection, pair_code):
+    """Robot tự nhận token sau khi phụ huynh ghép mã (không ai phải chép token bằng tay).
+
+    - Mã ghép chưa có bé nào ghép -> {"status": "waiting"} (robot hỏi lại sau vài giây).
+    - Đã ghép, robot chưa có token -> cấp token MỘT LẦN, robot tự lưu lại.
+    - Robot đã có token -> 409: muốn cấp lại, admin bấm "Thu hồi token" ở trang Quản trị.
+    """
+    code = "".join(ch for ch in pair_code if ch.isalnum()).upper()
+    robot = repository.claim_state(connection, code)
+    if not robot or not robot["is_active"]:
+        raise BusinessError("not_found", "Không tìm thấy robot với mã ghép này")
+    if robot["has_token"]:
+        raise BusinessError("conflict", "Robot đã nhận token; muốn cấp lại hãy thu hồi token ở trang Quản trị")
+    if not robot["paired"]:
+        return {"status": "waiting", "token": None}
+    token = secrets.token_urlsafe(32)
+    if not repository.set_token_if_empty(connection, robot["id"], token_hash(token)):
+        raise BusinessError("conflict", "Robot đã nhận token")
+    return {"status": "ok", "token": token}

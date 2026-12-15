@@ -1,7 +1,7 @@
 // Trạng thái đăng nhập dùng chung (#15). Token lưu trong sessionStorage: F5 vẫn còn đăng nhập,
 // đóng tab là phải đăng nhập lại. Không lưu mật khẩu, không in token ra console.
 import { computed, reactive } from 'vue'
-import { AuthError, loginRequest, logoutRequest, meRequest, refreshRequest, type Role, type Tokens } from '@/api/auth'
+import { AuthError, loginRequest, logoutRequest, meRequest, refreshRequest, registerRequest, type Role, type Tokens } from '@/api/auth'
 
 const STORAGE_KEY = 'rht_auth'
 
@@ -106,7 +106,16 @@ export async function ensureSession(): Promise<boolean> {
 }
 
 export async function login(username: string, password: string): Promise<void> {
-  saveTokens(await loginRequest(username.trim(), password))
+  await startSession(() => loginRequest(username.trim(), password))
+}
+
+/** Phụ huynh tự tạo tài khoản rồi vào luôn (không phải đăng nhập lại). */
+export async function registerParent(username: string, password: string): Promise<void> {
+  await startSession(() => registerRequest(username.trim(), password))
+}
+
+async function startSession(request: () => Promise<Tokens>): Promise<void> {
+  saveTokens(await request())
   try {
     await loadMe()
   } catch (err) {

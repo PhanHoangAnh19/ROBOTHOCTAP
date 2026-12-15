@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     llm_retries: int = Field(default=1, ge=0, le=5)
     gemini_api_key: SecretStr = SecretStr("")
     gemini_model: str = "gemini-2.5-flash"
+    # Cho phụ huynh tự tạo tài khoản ở trang /dang-ky (tắt: chỉ admin tạo tài khoản).
+    allow_parent_signup: bool = True
 
 
 @lru_cache

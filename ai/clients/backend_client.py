@@ -1,36 +1,110 @@
 import os
+import threading
 import time
 import requests
+
+from .llm_client import AI_DIR, _load_dotenv
+
+# Token robot tự nhận được lưu ở đây (đã nằm trong .gitignore) để lần bật sau dùng lại, không phải ghép lại.
+TOKEN_FILE = os.path.join(AI_DIR, ".robot_token")
+CLAIM_INTERVAL_SECONDS = 5.0
 
 
 class BackendEventPublisher:
     """
     Client bắn tín hiệu sự kiện & đồng bộ ngưỡng cấu hình từ AI Edge sang Backend FastAPI.
-    - Endpoint sự kiện: POST http://127.0.0.1:8000/sensor-event
-    - Endpoint cấu hình: GET  http://127.0.0.1:8000/api/v1/settings
-    - Có biến môi trường ROBOT_API_TOKEN (admin cấp ở trang Quản trị → Robot) thì gửi sự kiện / log LLM qua
-      /api/v1/... kèm "Authorization: Bearer <token>": backend gắn sự kiện với bé đã ghép robot này,
-      phụ huynh và giáo viên của bé mới xem được.
+    - Endpoint sự kiện: POST <BACKEND_BASE_URL>/sensor-event
+    - Endpoint cấu hình: GET  <BACKEND_BASE_URL>/api/v1/settings
+    - Có token robot thì gửi sự kiện / log LLM qua /api/v1/... kèm "Authorization: Bearer <token>":
+      backend gắn sự kiện với bé đã ghép robot này, phụ huynh và giáo viên của bé mới xem được.
+    - Token lấy theo thứ tự: biến ROBOT_API_TOKEN (admin cấp tay) -> file ai/.robot_token (đã tự nhận trước đó)
+      -> TỰ NHẬN: nếu có ROBOT_PAIR_CODE (mã ghép in trên tem QR của robot), robot hỏi backend mỗi 5 giây
+      (POST /api/v1/devices/claim); khi phụ huynh quét QR và ghép con xong, backend trả token một lần,
+      robot lưu vào ai/.robot_token. Phụ huynh không phải nhập key nào.
+    Biến môi trường hoặc ai/.env: BACKEND_BASE_URL (mặc định http://127.0.0.1:8000; Raspberry Pi đặt IP máy chạy
+    backend, vd http://192.168.1.10:8000), ROBOT_PAIR_CODE, ROBOT_API_TOKEN.
     Tuân thủ Luật bảo vệ dữ liệu trẻ em 2026 (Q11): 0 byte ảnh gửi qua sensor-event.
     """
 
     def __init__(
         self,
         backend_url: str | None = None,
-        settings_url: str = "http://127.0.0.1:8000/api/v1/settings",
+        settings_url: str | None = None,
         llm_log_url: str | None = None,
         send_cooldown: float = 3.0,
         robot_token: str | None = None,
-        base_url: str = "http://127.0.0.1:8000",
+        base_url: str | None = None,
+        auto_claim: bool = True,
     ):
-        self.robot_token = robot_token if robot_token is not None else os.environ.get("ROBOT_API_TOKEN", "")
-        prefix = f"{base_url}/api/v1" if self.robot_token else base_url
-        self.backend_url = backend_url or f"{prefix}/sensor-event"
-        self.settings_url = settings_url
-        self.llm_log_url = llm_log_url or f"{prefix}/llm-log"
+        _load_dotenv()
+        self.base_url = (base_url or os.environ.get("BACKEND_BASE_URL") or "http://127.0.0.1:8000").rstrip("/")
+        self.robot_token = robot_token if robot_token is not None else (
+            os.environ.get("ROBOT_API_TOKEN", "") or self._read_saved_token())
+        self._backend_url = backend_url
+        self._llm_log_url = llm_log_url
+        self.settings_url = settings_url or f"{self.base_url}/api/v1/settings"
         self.send_cooldown = send_cooldown
         # Tách bộ đếm thời gian gửi theo từng khóa sự kiện riêng để Tư thế & Tập trung không chặn nhau
         self.last_sent_by_key: dict[str, float] = {}
+        self.pair_code = os.environ.get("ROBOT_PAIR_CODE", "").strip()
+        if auto_claim and not self.robot_token and self.pair_code:
+            threading.Thread(target=self._claim_loop, name="robot-claim", daemon=True).start()
+
+    # URL đổi theo việc đã có token hay chưa (robot có thể nhận token giữa chừng khi đang chạy).
+    @property
+    def _prefix(self) -> str:
+        return f"{self.base_url}/api/v1" if self.robot_token else self.base_url
+
+    @property
+    def backend_url(self) -> str:
+        return self._backend_url or f"{self._prefix}/sensor-event"
+
+    @property
+    def llm_log_url(self) -> str:
+        return self._llm_log_url or f"{self._prefix}/llm-log"
+
+    @staticmethod
+    def _read_saved_token() -> str:
+        try:
+            with open(TOKEN_FILE, encoding="utf-8") as f:
+                return f.read().strip()
+        except OSError:
+            return ""
+
+    def claim_once(self) -> str:
+        """Hỏi backend một lần. Trả "ok" (đã nhận + lưu token), "waiting" (chưa ai ghép) hoặc lý do lỗi."""
+        try:
+            res = requests.post(f"{self.base_url}/api/v1/devices/claim", json={"pair_code": self.pair_code}, timeout=3)
+        except Exception:
+            return "offline"
+        if res.status_code == 200:
+            body = res.json()
+            body = body.get("data", body)
+            if body.get("status") == "ok" and body.get("token"):
+                with open(TOKEN_FILE, "w", encoding="utf-8") as f:
+                    f.write(body["token"])
+                try:
+                    os.chmod(TOKEN_FILE, 0o600)  # chỉ tài khoản chạy robot đọc được (Raspberry Pi / Linux)
+                except OSError:
+                    pass
+                self.robot_token = body["token"]
+                return "ok"
+            return "waiting"
+        return {404: "not_found", 409: "already_claimed"}.get(res.status_code, f"http_{res.status_code}")
+
+    def _claim_loop(self):
+        print(f"📱 Robot chưa ghép. Phụ huynh quét mã QR trên robot (mã ghép {self.pair_code}) để ghép với con.")
+        while not self.robot_token:
+            state = self.claim_once()
+            if state == "ok":
+                print("✅ Đã ghép với bé: robot nhận token và lưu lại, từ giờ cảnh báo gửi về đúng trang của bé.")
+                return
+            if state in ("not_found", "already_claimed"):
+                print("⚠️ Không tự nhận được token "
+                      + ("(sai mã ghép)" if state == "not_found" else "(robot đã nhận token trước đó)")
+                      + ". Admin kiểm tra ở trang Quản trị → Robot (Thu hồi token để robot nhận lại).")
+                return
+            time.sleep(CLAIM_INTERVAL_SECONDS)
 
     def fetch_settings(
         self,
@@ -49,7 +123,7 @@ class BackendEventPublisher:
             "source": "default_fallback",
         }
         headers = {}
-        token = os.environ.get("BACKEND_ACCESS_TOKEN") or os.environ.get("ROBOT_API_TOKEN")
+        token = os.environ.get("BACKEND_ACCESS_TOKEN") or self.robot_token
         if token:
             headers["Authorization"] = f"Bearer {token}"
 

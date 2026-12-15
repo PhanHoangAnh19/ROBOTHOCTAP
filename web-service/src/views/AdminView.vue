@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { Bot, Check, Copy, KeyRound, Plus, RefreshCw, Server, ShieldCheck, Trash2, UserPlus, Users, Wifi } from 'lucide-vue-next'
+import { Bot, Check, Copy, KeyRound, Plus, QrCode, RefreshCw, Server, ShieldCheck, Trash2, UserPlus, Users, Wifi } from 'lucide-vue-next'
+import RobotQrDialog from '@/components/RobotQrDialog.vue'
 import { ROLE_LABEL, type Role } from '@/api/auth'
 import { auth } from '@/stores/auth'
 import {
@@ -95,6 +96,8 @@ function toggleAccount(a: Account) {
 
 // ── Robot ───────────────────────────────────────────────────────────────────
 const devices = ref<Device[]>([])
+/** Robot đang mở hộp thoại mã QR ghép */
+const qrDevice = ref<Device | null>(null)
 const deviceForm = reactive({ name: '', description: '' })
 const deviceNotice = ref<Notice>(null)
 const deviceBusy = ref(false)
@@ -424,6 +427,7 @@ onMounted(async () => {
               </td>
               <td class="py-2.5 pr-3 text-slate-500">{{ fmtDate(d.created_at) }}</td>
               <td class="py-2.5 text-right whitespace-nowrap">
+                <button v-if="d.pair_code" class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-brand-700 hover:bg-brand-50" @click="qrDevice = d"><QrCode class="size-3.5" /> Mã QR</button>
                 <button :disabled="deviceBusy" class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-brand-700 hover:bg-brand-50" @click="issueToken(d)"><KeyRound class="size-3.5" /> Cấp token</button>
                 <button :disabled="deviceBusy" class="rounded-lg px-2 py-1 text-xs text-slate-600 hover:bg-slate-100" @click="revokeToken(d)">Thu hồi token</button>
                 <button :disabled="deviceBusy" aria-label="Xóa robot" class="rounded-lg p-1 text-rose-600 hover:bg-rose-50" @click="removeDevice(d)"><Trash2 class="size-4" /></button>
@@ -445,6 +449,7 @@ onMounted(async () => {
           <p class="mt-0.5 text-xs text-slate-500">{{ d.description || 'Không có mô tả' }} · tạo {{ fmtDate(d.created_at) }}</p>
           <p class="mt-1 text-xs text-slate-600">Mã ghép <span class="font-mono tracking-wider">{{ d.pair_code || '—' }}</span> · {{ d.student_nickname ? 'bé ' + d.student_nickname : 'chưa ghép' }}</p>
           <div class="mt-2 flex flex-wrap gap-2">
+            <button v-if="d.pair_code" class="inline-flex items-center gap-1 rounded-lg border border-brand-200 px-3 py-1.5 text-sm font-medium text-brand-700" @click="qrDevice = d"><QrCode class="size-4" /> Mã QR</button>
             <button :disabled="deviceBusy" class="inline-flex items-center gap-1 rounded-lg border border-brand-200 px-3 py-1.5 text-sm font-medium text-brand-700" @click="issueToken(d)"><KeyRound class="size-4" /> Cấp token</button>
             <button :disabled="deviceBusy" class="rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-600" @click="revokeToken(d)">Thu hồi token</button>
             <button :disabled="deviceBusy" aria-label="Xóa robot" class="ml-auto rounded-lg border border-rose-200 p-1.5 text-rose-600" @click="removeDevice(d)"><Trash2 class="size-4" /></button>
@@ -535,5 +540,6 @@ onMounted(async () => {
         <li v-if="!providers.length" class="py-6 text-center text-sm text-slate-400">{{ loading ? 'Đang tải...' : 'Chưa có nhà cung cấp nào — robot đang dùng Gemini trong file .env' }}</li>
       </ul>
     </section>
+    <RobotQrDialog v-if="qrDevice?.pair_code" :name="qrDevice.name" :pair-code="qrDevice.pair_code" @close="qrDevice = null" />
   </div>
 </template>

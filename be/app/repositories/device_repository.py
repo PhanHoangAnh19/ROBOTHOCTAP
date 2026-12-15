@@ -58,3 +58,21 @@ def find_by_pair_code(connection, pair_code):
     return connection.execute(
         "SELECT robot_id AS id, robot_name AS name, is_active FROM robots WHERE pair_code = %s", (pair_code,),
     ).fetchone()
+
+
+def claim_state(connection, pair_code):
+    """Robot theo mã ghép: đã có bé dùng chưa, đã nhận token chưa."""
+    return connection.execute(
+        "SELECT r.robot_id AS id, r.is_active, r.access_token_digest IS NOT NULL AS has_token, "
+        "EXISTS (SELECT 1 FROM students s WHERE s.robot_id = r.robot_id) AS paired "
+        "FROM robots r WHERE r.pair_code = %s",
+        (pair_code,),
+    ).fetchone()
+
+
+def set_token_if_empty(connection, device_id, access_token_digest):
+    """Chỉ đặt token khi robot chưa có token (hai yêu cầu cùng lúc thì chỉ một cái thắng)."""
+    return connection.execute(
+        "UPDATE robots SET access_token_digest = %s WHERE robot_id = %s AND access_token_digest IS NULL",
+        (access_token_digest, device_id),
+    ).rowcount == 1

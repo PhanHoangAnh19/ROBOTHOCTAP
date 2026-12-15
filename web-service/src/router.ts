@@ -27,6 +27,9 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/dang-nhap', name: 'login', component: () => import('@/views/LoginView.vue'), meta: { public: true } },
+    { path: '/dang-ky', name: 'register', component: () => import('@/views/RegisterView.vue'), meta: { public: true } },
+    // Mở từ mã QR trên robot: /ghep-robot?ma=<mã ghép>
+    { path: '/ghep-robot', name: 'pair-robot', component: () => import('@/views/PairRobotView.vue'), meta: { roles: ['phu_huynh'] } },
     { path: '/', name: 'overview', component: () => import('@/views/OverviewView.vue'), meta: { roles: TEACHER } },
     { path: '/hoc-sinh', name: 'students', component: () => import('@/views/StudentsView.vue'), meta: { roles: STAFF } },
     { path: '/hoc-sinh/:id', name: 'student', component: () => import('@/views/StudentDetailView.vue'), props: true, meta: { roles: STAFF } },

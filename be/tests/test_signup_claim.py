@@ -1,0 +1,46 @@
+# Tầng kiểm thử: phụ huynh tự đăng ký (luôn là phụ huynh); robot tự nhận token bằng mã ghép sau khi phụ huynh ghép.
+import secrets
+
+from app.config import get_settings
+
+
+def test_parent_self_register_logs_in_as_parent(client, monkeypatch):
+    name = "ph_" + secrets.token_hex(4)
+    res = client.post("/api/v1/auth/register", json={"username": name, "password": "matkhau123"})
+    assert res.status_code == 200, res.text
+    me = client.get("/api/v1/auth/me", headers={"Authorization": "Bearer " + res.json()["access_token"]}).json()
+    assert me == {"id": me["id"], "username": name, "role": "phu_huynh"}
+    # Trùng tên -> 409; không tự chọn vai trò được; mật khẩu ngắn / tên lạ -> 422
+    assert client.post("/api/v1/auth/register", json={"username": name, "password": "matkhau123"}).status_code == 409
+    assert client.post("/api/v1/auth/register", json={"username": "x" + name, "password": "matkhau123", "role": "admin"}).status_code == 422
+    assert client.post("/api/v1/auth/register", json={"username": "x" + name, "password": "ngan"}).status_code == 422
+    assert client.post("/api/v1/auth/register", json={"username": "tên có dấu", "password": "matkhau123"}).status_code == 422
+    # Tắt đăng ký -> 403
+    monkeypatch.setattr(get_settings(), "allow_parent_signup", False)
+    assert client.post("/api/v1/auth/register", json={"username": "y" + name, "password": "matkhau123"}).status_code == 403
+
+
+def test_robot_claims_token_once_after_parent_pairs(client, db, admin):
+    admin_h, _ = admin
+    robot = client.post("/api/v1/devices", headers=admin_h, json={"name": "Robot " + secrets.token_hex(3)}).json()
+    code = client.get(f"/api/v1/devices/{robot['id']}", headers=admin_h).json()["pair_code"]
+
+    assert client.post("/api/v1/devices/claim", json={"pair_code": "ZZZZ9999"}).status_code == 404
+    # Chưa ghép -> chờ
+    assert client.post("/api/v1/devices/claim", json={"pair_code": code}).json() == {"status": "waiting", "token": None}
+
+    parent = client.post("/api/v1/auth/register", json={"username": "ph_" + secrets.token_hex(4), "password": "matkhau123"}).json()
+    ph = {"Authorization": "Bearer " + parent["access_token"]}
+    child = client.post("/api/v1/students", headers=ph, json={"nickname": "Bin", "grade": 2}).json()
+    client.post(f"/api/v1/students/{child['id']}/robot", headers=ph, json={"pair_code": code})
+
+    # Đã ghép -> nhận token (mã ghép không phân biệt hoa thường / gạch nối), token dùng được ngay
+    got = client.post("/api/v1/devices/claim", json={"pair_code": code[:4].lower() + "-" + code[4:]}).json()
+    assert got["status"] == "ok" and len(got["token"]) > 20
+    robot_h = {"Authorization": "Bearer " + got["token"]}
+    assert client.post("/api/v1/sensor-event", headers=robot_h, json={"event_type": "TU_THE_CO", "detail": "Gập cổ"}).status_code == 200
+    assert client.get("/api/v1/student-events", headers=ph).json()["events"][0]["student_nickname"] == "Bin"
+    # Chỉ một lần: lần sau 409; admin thu hồi -> nhận lại được
+    assert client.post("/api/v1/devices/claim", json={"pair_code": code}).status_code == 409
+    client.delete(f"/api/v1/devices/{robot['id']}/token", headers=admin_h)
+    assert client.post("/api/v1/devices/claim", json={"pair_code": code}).json()["status"] == "ok"
