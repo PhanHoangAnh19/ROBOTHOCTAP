@@ -41,6 +41,7 @@ async function submit() {
   if (error.value) {
     // Ô nhập bị khóa trong lúc gửi nên mất con trỏ — đưa về ô mật khẩu để gõ lại và Enter ngay
     await nextTick()
+    passwordInput.value?.focus() // Firefox: select() không tự chuyển con trỏ vào ô, phải focus() trước
     passwordInput.value?.select()
   }
 }

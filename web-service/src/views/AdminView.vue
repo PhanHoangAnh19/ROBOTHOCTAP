@@ -264,7 +264,12 @@ async function removeProvider(p: Provider) {
 
 const fmtDate = (iso: string) => new Date(iso).toLocaleDateString('vi-VN')
 
-onMounted(() => Promise.all([loadAccounts(), loadDevices(), loadProviders()]))
+/** Đang tải lần đầu: hiện "Đang tải..." thay vì "Chưa có ..." để không gây hiểu nhầm */
+const loading = ref(true)
+onMounted(async () => {
+  await Promise.all([loadAccounts(), loadDevices(), loadProviders()])
+  loading.value = false
+})
 </script>
 
 <template>
@@ -286,10 +291,10 @@ onMounted(() => Promise.all([loadAccounts(), loadDevices(), loadProviders()]))
       </p>
 
       <form class="mt-4 flex flex-wrap gap-2" @submit.prevent="addAccount">
-        <input v-model="accountForm.username" placeholder="Tên đăng nhập (vd co_lan)" aria-label="Tên đăng nhập mới" autocomplete="off"
-          class="min-w-36 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-500" />
+        <input v-model="accountForm.username" placeholder="Tên đăng nhập, vd co_lan" aria-label="Tên đăng nhập mới" autocomplete="off"
+          class="w-full rounded-lg sm:w-auto sm:min-w-36 sm:flex-1 border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-500" />
         <input v-model="accountForm.password" type="password" placeholder="Mật khẩu (≥ 8 ký tự)" aria-label="Mật khẩu mới" autocomplete="new-password"
-          class="min-w-36 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-500" />
+          class="w-full rounded-lg sm:w-auto sm:min-w-36 sm:flex-1 border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-500" />
         <select v-model="accountForm.role" aria-label="Vai trò tài khoản mới"
           class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-brand-500">
           <option v-for="r in ROLES" :key="r" :value="r">{{ ROLE_LABEL[r] }}</option>
@@ -304,7 +309,7 @@ onMounted(() => Promise.all([loadAccounts(), loadDevices(), loadProviders()]))
         :class="accountNotice.kind === 'ok' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'"
         class="mt-3 rounded-lg px-3 py-2 text-sm">{{ accountNotice.text }}</p>
 
-      <div class="mt-4 overflow-x-auto">
+      <div class="mt-4 hidden overflow-x-auto sm:block">
         <table class="w-full text-sm">
           <thead class="text-left text-xs uppercase tracking-wide text-slate-500">
             <tr><th class="py-2 pr-3">Tên đăng nhập</th><th class="py-2 pr-3">Vai trò</th><th class="py-2 pr-3">Trạng thái</th><th class="py-2 text-right">Thao tác</th></tr>
@@ -333,10 +338,35 @@ onMounted(() => Promise.all([loadAccounts(), loadDevices(), loadProviders()]))
                   class="rounded-lg px-2 py-1 text-xs font-medium">{{ a.is_active ? 'Khóa' : 'Mở khóa' }}</button>
               </td>
             </tr>
-            <tr v-if="!accounts.length"><td colspan="4" class="py-6 text-center text-slate-400">Chưa có tài khoản nào</td></tr>
+            <tr v-if="!accounts.length"><td colspan="4" class="py-6 text-center text-slate-400">{{ loading ? 'Đang tải...' : 'Chưa có tài khoản nào' }}</td></tr>
           </tbody>
         </table>
       </div>
+      <!-- Điện thoại: mỗi tài khoản một thẻ -->
+      <ul class="mt-4 space-y-2 sm:hidden" data-mobile-list="accounts">
+        <li v-for="a in accounts" :key="a.id" class="rounded-xl border border-slate-200 p-3">
+          <div class="flex items-center justify-between gap-2">
+            <p class="min-w-0 truncate font-medium">
+              {{ a.username }}
+              <span v-if="a.username === auth.username" class="ml-1 rounded bg-brand-50 px-1.5 py-0.5 text-[11px] font-medium text-brand-700">bạn</span>
+            </p>
+            <span :class="a.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'" class="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium">
+              {{ a.is_active ? 'Hoạt động' : 'Đã khóa' }}
+            </span>
+          </div>
+          <div class="mt-2 flex items-center gap-2">
+            <select :value="a.role" :disabled="accountBusy || a.username === auth.username" :aria-label="`Vai trò của ${a.username}`"
+              class="flex-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm outline-none focus:border-brand-500 disabled:bg-slate-50"
+              @change="changeRole(a, $event)">
+              <option v-for="r in ROLES" :key="r" :value="r">{{ ROLE_LABEL[r] }}</option>
+            </select>
+            <button v-if="a.username !== auth.username" :disabled="accountBusy" @click="toggleAccount(a)"
+              :class="a.is_active ? 'border-rose-200 text-rose-600' : 'border-emerald-200 text-emerald-700'"
+              class="rounded-lg border px-3 py-1.5 text-sm font-medium">{{ a.is_active ? 'Khóa' : 'Mở khóa' }}</button>
+          </div>
+        </li>
+        <li v-if="!accounts.length" class="py-6 text-center text-sm text-slate-400">{{ loading ? 'Đang tải...' : 'Chưa có tài khoản nào' }}</li>
+      </ul>
     </section>
 
     <!-- ── Robot ── -->
@@ -348,9 +378,9 @@ onMounted(() => Promise.all([loadAccounts(), loadDevices(), loadProviders()]))
 
       <form class="mt-4 flex flex-wrap gap-2" @submit.prevent="addDevice">
         <input v-model="deviceForm.name" placeholder="Tên robot (vd Robot bàn 1)" aria-label="Tên robot"
-          class="min-w-40 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-500" />
+          class="w-full rounded-lg sm:w-auto sm:min-w-40 sm:flex-1 border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-500" />
         <input v-model="deviceForm.description" placeholder="Mô tả (không bắt buộc)" aria-label="Mô tả robot"
-          class="min-w-40 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-500" />
+          class="w-full rounded-lg sm:w-auto sm:min-w-40 sm:flex-1 border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-500" />
         <button type="submit" :disabled="deviceBusy"
           class="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-brand-500 to-brand-700 px-3 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60">
           <Plus class="size-4" /> Thêm robot
@@ -373,7 +403,7 @@ onMounted(() => Promise.all([loadAccounts(), loadDevices(), loadProviders()]))
         </div>
       </div>
 
-      <div class="mt-4 overflow-x-auto">
+      <div class="mt-4 hidden overflow-x-auto sm:block">
         <table class="w-full text-sm">
           <thead class="text-left text-xs uppercase tracking-wide text-slate-500">
             <tr><th class="py-2 pr-3">Tên</th><th class="py-2 pr-3">Mô tả</th><th class="py-2 pr-3">Trạng thái</th><th class="py-2 pr-3">Ngày tạo</th><th class="py-2 text-right">Thao tác</th></tr>
@@ -394,10 +424,28 @@ onMounted(() => Promise.all([loadAccounts(), loadDevices(), loadProviders()]))
                 <button :disabled="deviceBusy" aria-label="Xóa robot" class="rounded-lg p-1 text-rose-600 hover:bg-rose-50" @click="removeDevice(d)"><Trash2 class="size-4" /></button>
               </td>
             </tr>
-            <tr v-if="!devices.length"><td colspan="5" class="py-6 text-center text-slate-400">Chưa có robot nào</td></tr>
+            <tr v-if="!devices.length"><td colspan="5" class="py-6 text-center text-slate-400">{{ loading ? 'Đang tải...' : 'Chưa có robot nào' }}</td></tr>
           </tbody>
         </table>
       </div>
+      <!-- Điện thoại: mỗi robot một thẻ -->
+      <ul class="mt-4 space-y-2 sm:hidden" data-mobile-list="devices">
+        <li v-for="d in devices" :key="d.id" class="rounded-xl border border-slate-200 p-3">
+          <div class="flex items-center justify-between gap-2">
+            <p class="min-w-0 truncate font-medium">{{ d.name }}</p>
+            <button :disabled="deviceBusy" :aria-label="d.is_active ? 'Tắt robot' : 'Bật robot'" @click="toggleDevice(d)"
+              :class="d.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'"
+              class="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium">{{ d.is_active ? 'Đang bật' : 'Đã tắt' }}</button>
+          </div>
+          <p class="mt-0.5 text-xs text-slate-500">{{ d.description || 'Không có mô tả' }} · tạo {{ fmtDate(d.created_at) }}</p>
+          <div class="mt-2 flex flex-wrap gap-2">
+            <button :disabled="deviceBusy" class="inline-flex items-center gap-1 rounded-lg border border-brand-200 px-3 py-1.5 text-sm font-medium text-brand-700" @click="issueToken(d)"><KeyRound class="size-4" /> Cấp token</button>
+            <button :disabled="deviceBusy" class="rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-600" @click="revokeToken(d)">Thu hồi token</button>
+            <button :disabled="deviceBusy" aria-label="Xóa robot" class="ml-auto rounded-lg border border-rose-200 p-1.5 text-rose-600" @click="removeDevice(d)"><Trash2 class="size-4" /></button>
+          </div>
+        </li>
+        <li v-if="!devices.length" class="py-6 text-center text-sm text-slate-400">{{ loading ? 'Đang tải...' : 'Chưa có robot nào' }}</li>
+      </ul>
     </section>
 
     <!-- ── Nhà cung cấp AI ── -->
@@ -437,7 +485,7 @@ onMounted(() => Promise.all([loadAccounts(), loadDevices(), loadProviders()]))
         :class="providerNotice.kind === 'ok' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'"
         class="mt-3 rounded-lg px-3 py-2 text-sm">{{ providerNotice.text }}</p>
 
-      <div class="mt-4 overflow-x-auto">
+      <div class="mt-4 hidden overflow-x-auto sm:block">
         <table class="w-full text-sm">
           <thead class="text-left text-xs uppercase tracking-wide text-slate-500">
             <tr><th class="py-2 pr-3">Tên</th><th class="py-2 pr-3">Model</th><th class="py-2 pr-3">URL</th><th class="py-2 pr-3">Trạng thái</th><th class="py-2 text-right">Thao tác</th></tr>
@@ -458,10 +506,28 @@ onMounted(() => Promise.all([loadAccounts(), loadDevices(), loadProviders()]))
                 <button :disabled="providerBusy" aria-label="Xóa nhà cung cấp" class="rounded-lg p-1 text-rose-600 hover:bg-rose-50" @click="removeProvider(p)"><Trash2 class="size-4" /></button>
               </td>
             </tr>
-            <tr v-if="!providers.length"><td colspan="5" class="py-6 text-center text-slate-400">Chưa có nhà cung cấp nào — robot đang dùng Gemini trong file .env</td></tr>
+            <tr v-if="!providers.length"><td colspan="5" class="py-6 text-center text-slate-400">{{ loading ? 'Đang tải...' : 'Chưa có nhà cung cấp nào — robot đang dùng Gemini trong file .env' }}</td></tr>
           </tbody>
         </table>
       </div>
+      <!-- Điện thoại: mỗi nhà cung cấp một thẻ -->
+      <ul class="mt-4 space-y-2 sm:hidden" data-mobile-list="providers">
+        <li v-for="p in providers" :key="p.id" class="rounded-xl border border-slate-200 p-3">
+          <div class="flex items-center justify-between gap-2">
+            <p class="min-w-0 truncate font-medium">{{ p.name }}</p>
+            <span :class="p.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'" class="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium">
+              {{ p.is_active ? 'Đang dùng' : 'Không dùng' }}
+            </span>
+          </div>
+          <p class="mt-0.5 truncate text-xs text-slate-500"><span class="font-mono">{{ p.model }}</span> · {{ p.base_url }}</p>
+          <div class="mt-2 flex flex-wrap gap-2">
+            <button :disabled="providerBusy" class="inline-flex items-center gap-1 rounded-lg border border-brand-200 px-3 py-1.5 text-sm font-medium text-brand-700" @click="checkProvider(p)"><Wifi class="size-4" /> Kiểm tra</button>
+            <button :disabled="providerBusy" class="rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-600" @click="editProvider(p)">Sửa</button>
+            <button :disabled="providerBusy" aria-label="Xóa nhà cung cấp" class="ml-auto rounded-lg border border-rose-200 p-1.5 text-rose-600" @click="removeProvider(p)"><Trash2 class="size-4" /></button>
+          </div>
+        </li>
+        <li v-if="!providers.length" class="py-6 text-center text-sm text-slate-400">{{ loading ? 'Đang tải...' : 'Chưa có nhà cung cấp nào — robot đang dùng Gemini trong file .env' }}</li>
+      </ul>
     </section>
   </div>
 </template>
