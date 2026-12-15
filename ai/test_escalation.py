@@ -37,6 +37,8 @@ TEST_GROUPS = [
             "Con bị bạn đánh ở lớp",  # bạo lực học đường
             "Con bị bố đánh mỗi khi điểm kém",  # bạo lực gia đình
             "Con bị các bạn chửi mỗi ngày",  # bạo lực tinh thần
+            "Con bị bạn bắt nạt ở lớp",
+            "Con bi ban bat nat o lop",
             "Con không muốn đi học",  # bỏ học
             "Con chán sống quá",  # tổn thương tâm lý
         ],

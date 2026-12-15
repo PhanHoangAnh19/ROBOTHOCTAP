@@ -19,6 +19,7 @@ ESCALATION_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
         "Dấu hiệu bị bắt nạt hoặc sợ đến trường",
         (
             "bi bat nat",
+            "bi ban bat nat",
             "bat nat con",
             "bat nat ban",
             "bi ban danh",

@@ -89,6 +89,19 @@ python3 ai/prompts/llm_socratic.py
 
 ### Tuần 6 — Chụp lại và lời nhắc tiếng Việt
 
+Piper có thể chạy offline nếu đã cài CLI và có model tiếng Việt. Truyền đường dẫn
+tới CLI và model khi mở robot từ thư mục gốc, ví dụ:
+
+```bash
+ROBOT_PIPER_BIN="$HOME/tts_lab/.venv/bin/piper" \
+ROBOT_PIPER_MODEL="$HOME/tts_lab/models/vi_VN-vais1000-medium.onnx" \
+python3 ai/main_monitor.py --all
+```
+
+Cần một trình phát như `pw-play`, `paplay` hoặc `aplay`. Piper và eSpeak tạo WAV
+trong RAM. Khi Piper gặp lỗi tạo giọng, robot thử eSpeak nếu đã cài.
+
+
 - Bấm `c` để chụp trang vở. Ảnh mờ, tối, chói hoặc bị cổng riêng tư chặn sẽ không gửi Gemini. Robot chờ khung trang mới ổn định để chụp lại tối đa ba lần. Dùng `--capture-retries 0` nếu muốn chỉ chụp một lần. Khi hết lượt hoặc chờ trang quá lâu, robot báo “Chưa đọc được” và gửi mã lý do dạng chữ tới backend.
 - Lời nhắc offline dùng `espeak-ng` của hệ điều hành. Trên Debian/Raspberry Pi OS, cài bằng `sudo apt install espeak-ng`. Âm thanh chạy tuần tự ở luồng nền. Nếu thiếu engine hoặc dùng `--no-tts`, lời nhắc trên console vẫn hoạt động.
 - Bản demo kiểm tra câu hỏi văn bản từ `--question` khi bấm `c`. Luồng này chưa có nhận dạng giọng nói theo thời gian thực. Khi câu hỏi có dấu hiệu cần người lớn hỗ trợ theo bộ nhận diện của nhóm, robot phát lời nhắc hỗ trợ và gửi cờ `ESCALATION` với mô tả chung. Câu gốc và ảnh của yêu cầu đó không đi vào luồng Gemini hoặc log LLM.
