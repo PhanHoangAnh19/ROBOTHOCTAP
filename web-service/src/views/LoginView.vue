@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Eye, EyeOff, LogIn } from 'lucide-vue-next'
 import { AuthError } from '@/api/auth'
@@ -13,6 +13,7 @@ const password = ref('')
 const showPassword = ref(false)
 const loading = ref(false)
 const error = ref('')
+const passwordInput = ref<HTMLInputElement | null>(null)
 
 function safeRedirect(): string {
   const target = route.query.redirect
@@ -36,6 +37,11 @@ async function submit() {
     error.value = err instanceof AuthError ? err.message : 'Không kết nối được máy chủ. Kiểm tra backend đã bật chưa.'
   } finally {
     loading.value = false
+  }
+  if (error.value) {
+    // Ô nhập bị khóa trong lúc gửi nên mất con trỏ — đưa về ô mật khẩu để gõ lại và Enter ngay
+    await nextTick()
+    passwordInput.value?.select()
   }
 }
 </script>
@@ -66,6 +72,7 @@ async function submit() {
         <span class="font-medium text-slate-700">Mật khẩu</span>
         <span class="relative mt-1 block">
           <input
+            ref="passwordInput"
             v-model="password"
             :type="showPassword ? 'text' : 'password'"
             autocomplete="current-password"

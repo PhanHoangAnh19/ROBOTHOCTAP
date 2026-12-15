@@ -4,6 +4,7 @@ import { Bot, ChartColumn, CheckCircle2, Download, Heart, Plus, Search, Sparkles
 import { GROUPS, STUDENTS, SAMPLE_QUESTIONS, currentFocus, needsAttention } from '@/data/mock'
 import { eventsForStudent, isRobotOnline, useLessons, useRobotEvents } from '@/stores/robot'
 import { openLessonDialog, ui } from '@/stores/ui'
+import { canAccess } from '@/stores/auth'
 import { dailyStats, dayLabel, isAi, lastDays, shortDate, splitQA } from '@/utils/stats'
 import StatCard from '@/components/StatCard.vue'
 import StudentTable from '@/components/StudentTable.vue'
@@ -13,6 +14,9 @@ import ReminderLineChart from '@/components/charts/ReminderLineChart.vue'
 
 const { state } = useRobotEvents()
 const { lessons } = useLessons()
+
+// Phụ huynh chỉ theo dõi; nạp bài học là việc của giáo viên / quản trị viên.
+const isStaff = computed(() => canAccess(['admin', 'giao_vien']))
 
 const search = ref('')
 const group = ref<string>('all')
@@ -81,6 +85,9 @@ function exportReport() {
       <div>
         <h1 class="text-2xl font-bold tracking-tight">{{ ui.classFilter === '5A' ? 'Lớp 5A' : 'Tất cả học sinh' }}</h1>
         <p class="mt-1 text-sm text-slate-500">{{ STUDENTS.length }} học sinh · 7 ngày {{ rangeLabel }}</p>
+        <p v-if="!isStaff" data-parent-note class="mt-2 inline-block rounded-lg bg-brand-50 px-3 py-1.5 text-xs text-brand-700">
+          Chế độ phụ huynh: theo dõi tư thế, mức tập trung và câu hỏi của các con. Việc nạp bài học do giáo viên phụ trách.
+        </p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <label class="relative">
@@ -95,6 +102,7 @@ function exportReport() {
           <Download class="size-4" /> Xuất báo cáo
         </button>
         <button
+          v-if="isStaff"
           class="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-brand-500 to-brand-700 px-3 py-2 text-sm font-semibold text-white hover:opacity-90"
           @click="openLessonDialog()"
         >
@@ -182,7 +190,7 @@ function exportReport() {
 
       <!-- Cột phải -->
       <aside class="space-y-5">
-        <section class="rounded-2xl border border-slate-200 bg-white p-5">
+        <section v-if="isStaff" class="rounded-2xl border border-slate-200 bg-white p-5">
           <div class="flex items-center justify-between">
             <h2 class="font-semibold">Nạp bài học hôm nay</h2>
             <span class="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-medium text-brand-700">Tất cả học sinh</span>

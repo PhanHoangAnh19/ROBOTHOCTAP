@@ -1,8 +1,14 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { Bot, Check, Copy, KeyRound, Plus, RefreshCw, Server, ShieldCheck, Trash2, Wifi } from 'lucide-vue-next'
+import { Bot, Check, Copy, KeyRound, Plus, RefreshCw, Server, ShieldCheck, Trash2, UserPlus, Users, Wifi } from 'lucide-vue-next'
+import { ROLE_LABEL, type Role } from '@/api/auth'
+import { auth } from '@/stores/auth'
 import {
   AdminApiError,
+  createAccount,
+  listAccounts,
+  updateAccount,
+  type Account,
   createDevice,
   createProvider,
   deleteDevice,
@@ -21,6 +27,71 @@ import {
 type Notice = { kind: 'ok' | 'error'; text: string } | null
 
 const errorText = (err: unknown) => (err instanceof AdminApiError ? err.message : 'Có lỗi xảy ra, thử lại sau')
+
+// ── Tài khoản (admin tạo thay cho tự đăng ký công khai) ─────────────────────
+const ROLES: Role[] = ['giao_vien', 'phu_huynh', 'admin']
+const accounts = ref<Account[]>([])
+const accountForm = reactive({ username: '', password: '', role: 'phu_huynh' as Role })
+const accountNotice = ref<Notice>(null)
+const accountBusy = ref(false)
+
+async function loadAccounts() {
+  try {
+    accounts.value = await listAccounts()
+  } catch (err) {
+    accountNotice.value = { kind: 'error', text: errorText(err) }
+  }
+}
+
+async function addAccount() {
+  const username = accountForm.username.trim()
+  if (!/^[A-Za-z0-9_.-]{3,40}$/.test(username)) {
+    accountNotice.value = { kind: 'error', text: 'Tên đăng nhập 3–40 ký tự, chỉ gồm chữ không dấu, số, dấu . _ -' }
+    return
+  }
+  if (accountForm.password.length < 8) {
+    accountNotice.value = { kind: 'error', text: 'Mật khẩu phải có ít nhất 8 ký tự' }
+    return
+  }
+  accountBusy.value = true
+  accountNotice.value = null
+  try {
+    await createAccount({ username, password: accountForm.password, role: accountForm.role })
+    await loadAccounts()
+    accountNotice.value = { kind: 'ok', text: `Đã tạo tài khoản "${username}" (${ROLE_LABEL[accountForm.role]}). Gửi mật khẩu cho người dùng qua kênh riêng.` }
+    Object.assign(accountForm, { username: '', role: 'phu_huynh' })
+  } catch (err) {
+    accountNotice.value = { kind: 'error', text: errorText(err) }
+  } finally {
+    accountForm.password = '' // không giữ mật khẩu trên màn hình
+    accountBusy.value = false
+  }
+}
+
+async function saveAccount(a: Account, change: Partial<Pick<Account, 'role' | 'is_active'>>, okText: string) {
+  accountBusy.value = true
+  accountNotice.value = null
+  try {
+    await updateAccount(a.id, { role: change.role ?? a.role, is_active: change.is_active ?? a.is_active })
+    await loadAccounts()
+    accountNotice.value = { kind: 'ok', text: okText }
+  } catch (err) {
+    await loadAccounts() // trả ô chọn vai trò về giá trị thật nếu bị từ chối
+    accountNotice.value = { kind: 'error', text: errorText(err) }
+  } finally {
+    accountBusy.value = false
+  }
+}
+
+function changeRole(a: Account, event: Event) {
+  const role = (event.target as HTMLSelectElement).value as Role
+  if (role !== a.role) saveAccount(a, { role }, `Đã đổi "${a.username}" thành ${ROLE_LABEL[role]}`)
+}
+
+function toggleAccount(a: Account) {
+  if (a.is_active && !confirm(`Khóa tài khoản "${a.username}"? Người này bị đăng xuất ngay và không đăng nhập được nữa.`)) return
+  saveAccount(a, { is_active: !a.is_active }, a.is_active ? `Đã khóa "${a.username}"` : `Đã mở khóa "${a.username}"`)
+}
 
 // ── Robot ───────────────────────────────────────────────────────────────────
 const devices = ref<Device[]>([])
@@ -193,15 +264,80 @@ async function removeProvider(p: Provider) {
 
 const fmtDate = (iso: string) => new Date(iso).toLocaleDateString('vi-VN')
 
-onMounted(() => Promise.all([loadDevices(), loadProviders()]))
+onMounted(() => Promise.all([loadAccounts(), loadDevices(), loadProviders()]))
 </script>
 
 <template>
   <div class="mx-auto max-w-6xl space-y-6 p-4 sm:p-6 lg:p-8">
     <div>
       <h1 class="flex items-center gap-2 text-2xl font-bold tracking-tight"><ShieldCheck class="size-6 text-brand-600" /> Quản trị</h1>
-      <p class="mt-1 text-sm text-slate-500">Chỉ quản trị viên thấy trang này · quản lý robot và nhà cung cấp AI</p>
+      <p class="mt-1 text-sm text-slate-500">Chỉ quản trị viên thấy trang này · quản lý tài khoản, robot và nhà cung cấp AI</p>
     </div>
+
+    <!-- ── Tài khoản ── -->
+    <section class="rounded-2xl border border-slate-200 bg-white p-5" data-section="accounts">
+      <div class="flex items-center justify-between gap-3">
+        <h2 class="flex items-center gap-2 font-semibold"><Users class="size-4 text-brand-600" /> Tài khoản</h2>
+        <button class="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" aria-label="Tải lại danh sách tài khoản" @click="loadAccounts"><RefreshCw class="size-4" /></button>
+      </div>
+      <p class="mt-1 text-xs text-slate-500">
+        Quản trị viên tạo tài khoản cho giáo viên và phụ huynh (không cho tự đăng ký công khai vì hệ thống có dữ liệu trẻ em).
+        Khóa tài khoản sẽ đăng xuất người đó ngay lập tức.
+      </p>
+
+      <form class="mt-4 flex flex-wrap gap-2" @submit.prevent="addAccount">
+        <input v-model="accountForm.username" placeholder="Tên đăng nhập (vd co_lan)" aria-label="Tên đăng nhập mới" autocomplete="off"
+          class="min-w-36 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-500" />
+        <input v-model="accountForm.password" type="password" placeholder="Mật khẩu (≥ 8 ký tự)" aria-label="Mật khẩu mới" autocomplete="new-password"
+          class="min-w-36 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-500" />
+        <select v-model="accountForm.role" aria-label="Vai trò tài khoản mới"
+          class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-brand-500">
+          <option v-for="r in ROLES" :key="r" :value="r">{{ ROLE_LABEL[r] }}</option>
+        </select>
+        <button type="submit" :disabled="accountBusy"
+          class="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-brand-500 to-brand-700 px-3 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-60">
+          <UserPlus class="size-4" /> Tạo tài khoản
+        </button>
+      </form>
+
+      <p v-if="accountNotice" role="status" data-notice="accounts"
+        :class="accountNotice.kind === 'ok' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'"
+        class="mt-3 rounded-lg px-3 py-2 text-sm">{{ accountNotice.text }}</p>
+
+      <div class="mt-4 overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead class="text-left text-xs uppercase tracking-wide text-slate-500">
+            <tr><th class="py-2 pr-3">Tên đăng nhập</th><th class="py-2 pr-3">Vai trò</th><th class="py-2 pr-3">Trạng thái</th><th class="py-2 text-right">Thao tác</th></tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            <tr v-for="a in accounts" :key="a.id" :data-account="a.username">
+              <td class="py-2.5 pr-3 font-medium">
+                {{ a.username }}
+                <span v-if="a.username === auth.username" class="ml-1 rounded bg-brand-50 px-1.5 py-0.5 text-[11px] font-medium text-brand-700">bạn</span>
+              </td>
+              <td class="py-2.5 pr-3">
+                <select :value="a.role" :disabled="accountBusy || a.username === auth.username" :aria-label="`Vai trò của ${a.username}`"
+                  class="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs outline-none focus:border-brand-500 disabled:bg-slate-50"
+                  @change="changeRole(a, $event)">
+                  <option v-for="r in ROLES" :key="r" :value="r">{{ ROLE_LABEL[r] }}</option>
+                </select>
+              </td>
+              <td class="py-2.5 pr-3">
+                <span :class="a.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'" class="rounded-full px-2.5 py-0.5 text-xs font-medium">
+                  {{ a.is_active ? 'Hoạt động' : 'Đã khóa' }}
+                </span>
+              </td>
+              <td class="py-2.5 text-right">
+                <button v-if="a.username !== auth.username" :disabled="accountBusy" @click="toggleAccount(a)"
+                  :class="a.is_active ? 'text-rose-600 hover:bg-rose-50' : 'text-emerald-700 hover:bg-emerald-50'"
+                  class="rounded-lg px-2 py-1 text-xs font-medium">{{ a.is_active ? 'Khóa' : 'Mở khóa' }}</button>
+              </td>
+            </tr>
+            <tr v-if="!accounts.length"><td colspan="4" class="py-6 text-center text-slate-400">Chưa có tài khoản nào</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
 
     <!-- ── Robot ── -->
     <section class="rounded-2xl border border-slate-200 bg-white p-5" data-section="devices">

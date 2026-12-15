@@ -1,5 +1,6 @@
-// API quản trị (chỉ admin): robot (/api/v1/devices) và nhà cung cấp AI (/api/v1/providers).
+// API quản trị (chỉ admin): tài khoản (/api/v1/accounts), robot (/api/v1/devices), nhà cung cấp AI (/api/v1/providers).
 // Mọi lời gọi đi qua apiFetch: tự gắn token, gặp 401 thì refresh 1 lần.
+import type { Role } from '@/api/auth'
 import { apiFetch } from '@/stores/auth'
 
 export interface Device {
@@ -57,7 +58,16 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
     throw new AdminApiError('Không kết nối được máy chủ. Kiểm tra backend đã bật chưa.')
   }
   if (res.ok) return res.json() as Promise<T>
-  if (res.status === 422) throw new AdminApiError('Dữ liệu chưa hợp lệ — kiểm tra lại các ô (URL phải bắt đầu bằng http:// hoặc https://)')
+  if (res.status === 422) throw new AdminApiError('Dữ liệu chưa hợp lệ — kiểm tra lại các ô')
+  // Lỗi nghiệp vụ của backend có kèm "code" và câu tiếng Việt cụ thể (vd "Tài khoản đã tồn tại") → hiện nguyên văn
+  let detail: unknown
+  try {
+    const data = await res.json()
+    if (data?.code && typeof data.detail === 'string') detail = data.detail
+  } catch {
+    /* không phải JSON */
+  }
+  if (typeof detail === 'string' && [400, 409].includes(res.status)) throw new AdminApiError(detail)
   throw new AdminApiError(STATUS_MESSAGE[res.status] ?? `Có lỗi xảy ra (mã ${res.status})`)
 }
 
@@ -76,3 +86,17 @@ export const updateProvider = (id: number, data: ProviderPayload, config: Record
   request<Provider>('PUT', `/api/v1/providers/${id}`, { ...data, config })
 export const deleteProvider = (id: number) => request('DELETE', `/api/v1/providers/${id}`)
 export const testProvider = (id: number) => request<{ status: string }>('POST', `/api/v1/providers/${id}/test`)
+
+// ── Tài khoản đăng nhập (admin tạo thay cho tự đăng ký) ─────────────────────
+export interface Account {
+  id: number
+  username: string
+  role: Role
+  is_active: boolean
+}
+
+export const listAccounts = () => request<Account[]>('GET', '/api/v1/accounts?limit=100')
+export const createAccount = (data: { username: string; password: string; role: Role }) =>
+  request<Account>('POST', '/api/v1/accounts', data)
+export const updateAccount = (id: number, data: { role: Role; is_active: boolean }) =>
+  request<Account>('PUT', `/api/v1/accounts/${id}`, data)
