@@ -8,6 +8,7 @@ from .llm_client import AI_DIR, _load_dotenv
 # Token robot tự nhận được lưu ở đây (đã nằm trong .gitignore) để lần bật sau dùng lại, không phải ghép lại.
 TOKEN_FILE = os.path.join(AI_DIR, ".robot_token")
 CLAIM_INTERVAL_SECONDS = 5.0
+HEARTBEAT_SECONDS = 60.0
 
 
 class BackendEventPublisher:
@@ -91,6 +92,19 @@ class BackendEventPublisher:
                 return "ok"
             return "waiting"
         return {404: "not_found", 409: "already_claimed"}.get(res.status_code, f"http_{res.status_code}")
+
+    def start_heartbeat(self):
+        """Mỗi 60 giây báo backend "robot đang chạy" (chỉ token, không dữ liệu): trang Quản trị → Robot tô sáng
+        robot đang hoạt động, để biết token nào đang được dùng."""
+        def loop():
+            while True:
+                if self.robot_token:
+                    try:
+                        requests.post(f"{self.base_url}/api/v1/devices/heartbeat", headers=self._device_headers(), timeout=3)
+                    except Exception:
+                        pass
+                time.sleep(HEARTBEAT_SECONDS)
+        threading.Thread(target=loop, name="robot-heartbeat", daemon=True).start()
 
     def _claim_loop(self):
         print(f"📱 Robot chưa ghép. Phụ huynh quét mã QR trên robot (mã ghép {self.pair_code}) để ghép với con.")

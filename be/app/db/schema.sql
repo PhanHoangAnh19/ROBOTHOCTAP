@@ -207,6 +207,8 @@ CREATE TABLE IF NOT EXISTS teacher_invites (
 -- Tài khoản có từ trước khi thêm cột để trống (NULL) = vẫn thấy mọi thông báo như trước.
 ALTER TABLE admin_accounts ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ;
 ALTER TABLE admin_accounts ALTER COLUMN created_at SET DEFAULT CURRENT_TIMESTAMP;
+-- Lần cuối robot gọi API bằng token (cảnh báo, log câu hỏi, nhịp tim 60 giây): trang Quản trị tô sáng robot đang chạy.
+ALTER TABLE robots ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ;
 -- Câu hỏi bé hỏi robot (chụp trang vở / sau này hỏi bằng giọng nói) gắn với robot và bé để phụ huynh xem lại.
 ALTER TABLE llm_call_logs ADD COLUMN IF NOT EXISTS robot_id BIGINT;
 ALTER TABLE llm_call_logs ADD COLUMN IF NOT EXISTS student_id BIGINT;

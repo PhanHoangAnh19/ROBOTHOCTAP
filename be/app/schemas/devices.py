@@ -17,6 +17,8 @@ class DeviceResponse(DevicePayload):
     created_at: datetime
     pair_code: str | None = None
     student_nickname: str | None = None  # bé đang dùng robot này (nếu đã ghép)
+    has_token: bool = False  # đã cấp token (không trả token / bản băm)
+    last_seen_at: datetime | None = None  # lần cuối robot gọi API bằng token
 
 
 class DeviceTokenResponse(BaseModel):

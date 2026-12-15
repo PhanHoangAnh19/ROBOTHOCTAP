@@ -47,6 +47,7 @@ def authenticate(connection, token):
     device = repository.find_by_token(connection, token_hash(token))
     if not device:
         raise BusinessError("unauthorized", "Token robot không hợp lệ")
+    repository.touch(connection, device["id"])
     return device
 
 

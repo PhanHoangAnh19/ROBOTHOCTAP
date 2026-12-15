@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Bot, Check, Copy, GraduationCap, KeyRound, Link2, Plus, QrCode, RefreshCw, Server, ShieldCheck, Trash2, UserPlus, Users, Wifi } from 'lucide-vue-next'
 import RobotQrDialog from '@/components/RobotQrDialog.vue'
 import { isLocalOnly, publicBaseUrl } from '@/api/publicUrl'
@@ -110,9 +110,22 @@ const deviceBusy = ref(false)
 const issued = ref<{ deviceName: string; token: string } | null>(null)
 const copied = ref(false)
 
+/** Robot gọi API trong 2 phút gần nhất = đang chạy (robot gửi nhịp tim mỗi 60 giây) */
+const LIVE_MS = 2 * 60 * 1000
+const now = ref(Date.now())
+const isLive = (d: Device) => !!d.last_seen_at && d.is_active && d.has_token && now.value - new Date(d.last_seen_at).getTime() < LIVE_MS
+function seenText(d: Device) {
+  if (!d.has_token) return 'Chưa cấp token'
+  if (!d.last_seen_at) return 'Có token · chưa dùng lần nào'
+  if (isLive(d)) return 'Đang dùng'
+  return 'Có token · lần cuối ' + new Date(d.last_seen_at).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
+}
+let liveTimer: ReturnType<typeof setInterval> | undefined
+
 async function loadDevices() {
   try {
     devices.value = await listDevices()
+    now.value = Date.now()
   } catch (err) {
     deviceNotice.value = { kind: 'error', text: errorText(err) }
   }
@@ -336,7 +349,10 @@ async function removeInvite(i: Invite) {
 onMounted(async () => {
   await Promise.all([loadAccounts(), loadInvites(), loadDevices(), loadProviders()])
   loading.value = false
+  // Cập nhật robot nào đang chạy mỗi 30 giây
+  liveTimer = setInterval(loadDevices, 30_000)
 })
+onUnmounted(() => clearInterval(liveTimer))
 </script>
 
 <template>
@@ -508,6 +524,7 @@ onMounted(async () => {
       </div>
       <p class="mt-1 text-xs text-slate-500">
         Dán nhãn <b>mã ghép</b> lên robot khi giao cho gia đình: phụ huynh nhập mã này ở trang "Con của tôi" để ghép robot với con.
+        Robot <b class="text-emerald-700">tô xanh "Đang dùng"</b> là robot đang chạy bằng token của nó (gửi dữ liệu trong 2 phút gần nhất) — cảnh báo đang về bé ở cột "Bé dùng".
       </p>
 
       <form class="mt-4 flex flex-wrap gap-2" @submit.prevent="addDevice">
@@ -540,14 +557,22 @@ onMounted(async () => {
       <div class="mt-4 hidden overflow-x-auto sm:block">
         <table class="w-full text-sm">
           <thead class="text-left text-xs uppercase tracking-wide text-slate-500">
-            <tr><th class="py-2 pr-3">Tên</th><th class="py-2 pr-3">Mô tả</th><th class="py-2 pr-3">Mã ghép</th><th class="py-2 pr-3">Đang dùng</th><th class="py-2 pr-3">Trạng thái</th><th class="py-2 pr-3">Ngày tạo</th><th class="py-2 text-right">Thao tác</th></tr>
+            <tr><th class="py-2 pr-3">Tên</th><th class="py-2 pr-3">Mô tả</th><th class="py-2 pr-3">Mã ghép</th><th class="py-2 pr-3">Bé dùng</th><th class="py-2 pr-3">Token</th><th class="py-2 pr-3">Trạng thái</th><th class="py-2 pr-3">Ngày tạo</th><th class="py-2 text-right">Thao tác</th></tr>
           </thead>
           <tbody class="divide-y divide-slate-100">
-            <tr v-for="d in devices" :key="d.id" :data-device="d.name">
-              <td class="py-2.5 pr-3 font-medium">{{ d.name }}</td>
+            <tr v-for="d in devices" :key="d.id" :data-device="d.name" :data-live="isLive(d) || undefined"
+              :class="isLive(d) ? 'bg-emerald-50' : ''">
+              <td :class="isLive(d) ? 'border-l-4 border-emerald-500 font-semibold text-emerald-900' : 'border-l-4 border-transparent'" class="py-2.5 pl-2 pr-3 font-medium">{{ d.name }}</td>
               <td class="py-2.5 pr-3 text-slate-500">{{ d.description || '—' }}</td>
               <td class="py-2.5 pr-3 font-mono text-xs tracking-wider" data-pair-code>{{ d.pair_code || '—' }}</td>
               <td class="py-2.5 pr-3 text-slate-500">{{ d.student_nickname || 'Chưa ghép' }}</td>
+              <td class="py-2.5 pr-3" data-part="token-state">
+                <span v-if="isLive(d)" class="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-2.5 py-0.5 text-xs font-semibold text-white">
+                  <span class="relative flex size-2"><span class="absolute inline-flex size-full animate-ping rounded-full bg-white opacity-75" /><span class="relative inline-flex size-2 rounded-full bg-white" /></span>
+                  Đang dùng
+                </span>
+                <span v-else class="text-xs text-slate-500">{{ seenText(d) }}</span>
+              </td>
               <td class="py-2.5 pr-3">
                 <button :disabled="deviceBusy" :aria-label="d.is_active ? 'Tắt robot' : 'Bật robot'" @click="toggleDevice(d)"
                   :class="d.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'"
@@ -561,13 +586,14 @@ onMounted(async () => {
                 <button :disabled="deviceBusy" aria-label="Xóa robot" class="rounded-lg p-1 text-rose-600 hover:bg-rose-50" @click="removeDevice(d)"><Trash2 class="size-4" /></button>
               </td>
             </tr>
-            <tr v-if="!devices.length"><td colspan="7" class="py-6 text-center text-slate-400">{{ loading ? 'Đang tải...' : 'Chưa có robot nào' }}</td></tr>
+            <tr v-if="!devices.length"><td colspan="8" class="py-6 text-center text-slate-400">{{ loading ? 'Đang tải...' : 'Chưa có robot nào' }}</td></tr>
           </tbody>
         </table>
       </div>
       <!-- Điện thoại: mỗi robot một thẻ -->
       <ul class="mt-4 space-y-2 sm:hidden" data-mobile-list="devices">
-        <li v-for="d in devices" :key="d.id" class="rounded-xl border border-slate-200 p-3">
+        <li v-for="d in devices" :key="d.id" :data-device="d.name" :data-live="isLive(d) || undefined"
+          :class="isLive(d) ? 'border-emerald-400 bg-emerald-50 ring-2 ring-emerald-200' : 'border-slate-200'" class="rounded-xl border p-3">
           <div class="flex items-center justify-between gap-2">
             <p class="min-w-0 truncate font-medium">{{ d.name }}</p>
             <button :disabled="deviceBusy" :aria-label="d.is_active ? 'Tắt robot' : 'Bật robot'" @click="toggleDevice(d)"
@@ -576,6 +602,12 @@ onMounted(async () => {
           </div>
           <p class="mt-0.5 text-xs text-slate-500">{{ d.description || 'Không có mô tả' }} · tạo {{ fmtDate(d.created_at) }}</p>
           <p class="mt-1 text-xs text-slate-600">Mã ghép <span class="font-mono tracking-wider">{{ d.pair_code || '—' }}</span> · {{ d.student_nickname ? 'bé ' + d.student_nickname : 'chưa ghép' }}</p>
+          <p class="mt-1 text-xs" data-part="token-state">
+            <span v-if="isLive(d)" class="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-2.5 py-0.5 font-semibold text-white">
+              <span class="size-2 animate-pulse rounded-full bg-white" /> Đang dùng
+            </span>
+            <span v-else class="text-slate-500">{{ seenText(d) }}</span>
+          </p>
           <div class="mt-2 flex flex-wrap gap-2">
             <button v-if="d.pair_code" class="inline-flex items-center gap-1 rounded-lg border border-brand-200 px-3 py-1.5 text-sm font-medium text-brand-700" @click="qrDevice = d"><QrCode class="size-4" /> Mã QR</button>
             <button :disabled="deviceBusy" class="inline-flex items-center gap-1 rounded-lg border border-brand-200 px-3 py-1.5 text-sm font-medium text-brand-700" @click="issueToken(d)"><KeyRound class="size-4" /> Cấp token</button>

@@ -93,3 +93,22 @@ def test_teacher_invite_link_creates_teacher_once(client, admin, monkeypatch):
     inv3 = client.post("/api/v1/invites", headers=admin_h, json={}).json()
     assert client.delete(f"/api/v1/invites/{inv3['id']}", headers=admin_h).status_code == 200
     assert client.get("/api/v1/invites/check", params={"code": inv3["code"]}).json()["valid"] is False
+
+
+def test_heartbeat_marks_robot_in_use(client, admin):
+    """Robot báo nhịp tim bằng token -> trang Quản trị biết robot nào đang chạy (token nào đang được dùng)."""
+    admin_h, _ = admin
+    robot = client.post("/api/v1/devices", headers=admin_h, json={"name": "Robot " + secrets.token_hex(3)}).json()
+    assert robot["has_token"] is False and robot["last_seen_at"] is None
+    assert client.post("/api/v1/devices/heartbeat").status_code == 401
+    assert client.post("/api/v1/devices/heartbeat", headers={"Authorization": "Bearer sai"}).status_code == 401
+
+    token = client.post(f"/api/v1/devices/{robot['id']}/token", headers=admin_h).json()["token"]
+    seen = client.get(f"/api/v1/devices/{robot['id']}", headers=admin_h).json()
+    assert seen["has_token"] is True and seen["last_seen_at"] is None and "token" not in seen
+
+    assert client.post("/api/v1/devices/heartbeat", headers={"Authorization": f"Bearer {token}"}).json() == {"status": "ok"}
+    assert client.get(f"/api/v1/devices/{robot['id']}", headers=admin_h).json()["last_seen_at"] is not None
+
+    client.delete(f"/api/v1/devices/{robot['id']}/token", headers=admin_h)
+    assert client.get(f"/api/v1/devices/{robot['id']}", headers=admin_h).json()["has_token"] is False

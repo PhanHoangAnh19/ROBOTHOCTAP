@@ -4,7 +4,8 @@ import secrets
 # Mã ghép robot 8 ký tự, bỏ các ký tự dễ nhầm (0/O, 1/I/L) để phụ huynh gõ tay không sai.
 _PAIR_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 _COLUMNS = ("robot_id AS id, robot_name AS name, robot_description AS description, is_active, created_at, "
-            "pair_code, (SELECT nickname FROM students s WHERE s.robot_id = robots.robot_id) AS student_nickname")
+            "pair_code, (SELECT nickname FROM students s WHERE s.robot_id = robots.robot_id) AS student_nickname, "
+            "access_token_digest IS NOT NULL AS has_token, last_seen_at")
 
 
 def new_pair_code():
@@ -52,6 +53,13 @@ def find_by_token(connection, access_token_digest):
         "SELECT robot_id AS id, robot_name AS name FROM robots WHERE access_token_digest = %s AND is_active",
         (access_token_digest,),
     ).fetchone()
+
+
+def touch(connection, device_id):
+    """Ghi lần cuối robot gọi API; bỏ qua nếu vừa ghi trong 15 giây (đỡ ghi DB liên tục khi robot gửi dồn dập)."""
+    connection.execute(
+        "UPDATE robots SET last_seen_at = CURRENT_TIMESTAMP WHERE robot_id = %s "
+        "AND (last_seen_at IS NULL OR last_seen_at < CURRENT_TIMESTAMP - INTERVAL '15 seconds')", (device_id,))
 
 
 def find_by_pair_code(connection, pair_code):

@@ -1,7 +1,9 @@
 # Tầng route: CRUD thiết bị và quản lý token robot dành cho admin.
+from typing import Annotated
+
 from fastapi import APIRouter, Depends
 
-from app.api.dependencies import Connection, Page, require_roles
+from app.api.dependencies import Connection, Page, get_current_device, require_roles
 from app.common.response import response
 from app.schemas.devices import ClaimPayload, ClaimResponse, DevicePayload, DeviceResponse, DeviceTokenResponse
 from app.services import device_service
@@ -14,6 +16,12 @@ claim_router = APIRouter(prefix="/devices", tags=["devices"])
 @claim_router.post("/claim", response_model=ClaimResponse)
 def claim(payload: ClaimPayload, connection: Connection):
     return response(device_service.claim_token(connection, payload.pair_code))
+
+
+@claim_router.post("/heartbeat")
+def heartbeat(connection: Connection, device: Annotated[dict, Depends(get_current_device)]):
+    """Robot báo "đang chạy" mỗi 60 giây (token hợp lệ -> ghi last_seen_at); không gửi dữ liệu gì khác."""
+    return response({"status": "ok"})
 
 
 @router.get("", response_model=list[DeviceResponse])

@@ -13,6 +13,10 @@ export interface Device {
   pair_code: string | null
   /** Biệt danh của bé đang dùng robot (null = chưa ghép) */
   student_nickname: string | null
+  /** Đã cấp token (backend không bao giờ trả lại token) */
+  has_token: boolean
+  /** Lần cuối robot gọi API bằng token (cảnh báo / log câu hỏi / nhịp tim 60 giây) */
+  last_seen_at: string | null
 }
 
 export interface DevicePayload {

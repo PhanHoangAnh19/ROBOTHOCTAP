@@ -350,6 +350,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
 
     # Đọc ngưỡng cảnh báo từ API /api/v1/settings của BE (fallback an toàn: 10s, 120s, 3s)
     publisher = BackendEventPublisher()
+    publisher.start_heartbeat()
     cfg = publisher.fetch_settings(default_bad_threshold=10.0, default_cooldown=120.0, default_debounce=3.0)
     bad_thresh = cfg["posture_bad_threshold_seconds"]
     cooldown_sec = cfg["reminder_cooldown_seconds"]
