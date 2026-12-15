@@ -11,9 +11,10 @@ import requests
 from .llm_client import AI_DIR, _load_dotenv
 
 # Token robot tự nhận được lưu ở đây (đã nằm trong .gitignore) để lần bật sau dùng lại, không phải ghép lại.
-TOKEN_FILE = os.path.join(AI_DIR, ".robot_token")
+# ROBOT_TOKEN_FILE / ROBOT_IDENTITY_FILE: đổi chỗ lưu (vd chạy thử nhiều robot trên một máy).
+TOKEN_FILE = os.environ.get("ROBOT_TOKEN_FILE") or os.path.join(AI_DIR, ".robot_token")
 # Bí mật riêng robot tự sinh lần đầu bật máy (đã .gitignore): chứng minh "đúng robot này" khi nhận token.
-IDENTITY_FILE = os.path.join(AI_DIR, ".robot_identity")
+IDENTITY_FILE = os.environ.get("ROBOT_IDENTITY_FILE") or os.path.join(AI_DIR, ".robot_identity")
 CLAIM_INTERVAL_SECONDS = 5.0
 HEARTBEAT_SECONDS = 60.0
 
