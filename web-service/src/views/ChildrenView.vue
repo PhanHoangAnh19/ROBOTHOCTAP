@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // Trang phụ huynh: tạo hồ sơ con (biệt danh + khối lớp), ghép robot bằng mã ghép, vào lớp bằng mã lớp của giáo viên;
-// mỗi bé có 4 tab: thống kê cảnh báo 7 ngày, câu hỏi con đã hỏi robot (kèm câu trả lời), bài tập (gõ bài làm của con
-// rồi mới bấm Nộp — chỉ chữ, không ảnh, theo brief), hoạt động gần đây.
+// mỗi bé có 5 tab: thống kê cảnh báo 7 ngày, câu hỏi con đã hỏi robot (kèm câu trả lời), bài tập (gõ bài làm của con
+// rồi mới bấm Nộp — chỉ chữ, không ảnh, theo brief), bầu chọn ban cán sự lớp (bầu thay con), hoạt động gần đây.
 // Phụ huynh chỉ thấy con của mình (backend lọc theo tài khoản).
 import { onMounted, reactive, ref } from 'vue'
 import { Bot, GraduationCap, MessageCircleQuestion, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
+import ChildElections from '@/components/ChildElections.vue'
 import ChildStatsPanel from '@/components/ChildStatsPanel.vue'
 import { AdminApiError } from '@/api/admin'
 import {
@@ -13,11 +14,12 @@ import {
   type ChildHomework, type ChildStats, type Student, type StudentEvents, type StudentQuestion,
 } from '@/api/family'
 
-type Tab = 'stats' | 'questions' | 'homework' | 'activity'
+type Tab = 'stats' | 'questions' | 'homework' | 'elections' | 'activity'
 const TABS: { key: Tab; label: string }[] = [
   { key: 'stats', label: 'Thống kê cảnh báo' },
   { key: 'questions', label: 'Câu hỏi của con' },
   { key: 'homework', label: 'Bài tập' },
+  { key: 'elections', label: 'Bầu chọn' },
   { key: 'activity', label: 'Hoạt động' },
 ]
 
@@ -345,6 +347,10 @@ onMounted(load)
         <p v-else class="text-sm text-slate-400">
           {{ c.classes.length ? 'Giáo viên chưa giao bài tập nào.' : 'Cho con vào lớp (nhập mã lớp ở trên) để nhận bài tập từ giáo viên.' }}
         </p>
+      </section>
+
+      <section v-else-if="tab[c.id] === 'elections'" class="mt-3">
+        <ChildElections :student-id="c.id" :nickname="c.nickname" :has-class="c.classes.length > 0" />
       </section>
 
       <section v-else class="mt-3" data-part="activity">
