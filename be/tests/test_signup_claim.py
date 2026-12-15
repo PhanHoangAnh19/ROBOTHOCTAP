@@ -112,3 +112,54 @@ def test_heartbeat_marks_robot_in_use(client, admin):
 
     client.delete(f"/api/v1/devices/{robot['id']}/token", headers=admin_h)
     assert client.get(f"/api/v1/devices/{robot['id']}", headers=admin_h).json()["has_token"] is False
+
+
+def test_robot_self_registers_and_shows_pair_code(client, admin, monkeypatch):
+    """Robot lần đầu bật máy tự đăng ký -> mã ghép (hiện QR trên màn hình); chỉ robot giữ bí mật mới nhận token."""
+    from app.config import get_settings
+    admin_h, _ = admin
+    secret = secrets.token_urlsafe(32)
+    monkeypatch.setattr(get_settings(), "public_web_url", "http://192.168.1.10:5173/")
+
+    first = client.post("/api/v1/devices/register", json={"device_secret": secret, "label": "Pi-7A"})
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert body["name"] == "Robot Pi-7A" and len(body["pair_code"]) == 8 and body["paired"] is False
+    assert body["pair_url"] == f"http://192.168.1.10:5173/ghep-robot?ma={body['pair_code']}"
+    # Khởi động lại -> vẫn là robot cũ, không tạo thêm
+    assert client.post("/api/v1/devices/register", json={"device_secret": secret}).json()["pair_code"] == body["pair_code"]
+    robots = [d for d in client.get("/api/v1/devices?limit=100", headers=admin_h).json() if d["pair_code"] == body["pair_code"]]
+    assert len(robots) == 1 and robots[0]["self_registered"] is True
+    # Bí mật quá ngắn / ký tự lạ -> 422
+    assert client.post("/api/v1/devices/register", json={"device_secret": "ngan"}).status_code == 422
+    assert client.post("/api/v1/devices/register", json={"device_secret": "x" * 40, "label": "<b>"}).status_code == 422
+
+
+def test_self_registered_robot_token_needs_its_secret(client, db, admin):
+    from tests.test_auth_family import login_as
+    secret, other = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    code = client.post("/api/v1/devices/register", json={"device_secret": secret}).json()["pair_code"]
+    parent = login_as(client, db, "phu_huynh")
+    kid = client.post("/api/v1/students", headers=parent, json={"nickname": "Su", "grade": 1}).json()
+    assert client.post(f"/api/v1/students/{kid['id']}/robot", headers=parent, json={"pair_code": code}).status_code == 200
+    assert client.post("/api/v1/devices/register", json={"device_secret": secret}).json()["paired"] is True
+
+    # Người khác thấy mã trên màn hình robot nhưng không có bí mật -> không lấy được token
+    assert client.post("/api/v1/devices/claim", json={"pair_code": code}).status_code == 404
+    assert client.post("/api/v1/devices/claim", json={"pair_code": code, "device_secret": other}).status_code == 404
+    got = client.post("/api/v1/devices/claim", json={"pair_code": code, "device_secret": secret}).json()
+    assert got["status"] == "ok" and got["token"]
+    assert client.post("/api/v1/devices/heartbeat", headers={"Authorization": f"Bearer {got['token']}"}).status_code == 200
+
+
+def test_self_register_can_be_locked(client, monkeypatch):
+    from app.config import get_settings
+    from pydantic import SecretStr
+    s = get_settings()
+    monkeypatch.setattr(s, "robot_provision_key", SecretStr("khoa-cai-dat"))
+    payload = {"device_secret": secrets.token_urlsafe(32)}
+    assert client.post("/api/v1/devices/register", json=payload).status_code == 403
+    assert client.post("/api/v1/devices/register", json=payload, headers={"X-Provision-Key": "sai"}).status_code == 403
+    assert client.post("/api/v1/devices/register", json=payload, headers={"X-Provision-Key": "khoa-cai-dat"}).status_code == 200
+    monkeypatch.setattr(s, "allow_robot_self_register", False)
+    assert client.post("/api/v1/devices/register", json=payload, headers={"X-Provision-Key": "khoa-cai-dat"}).status_code == 403

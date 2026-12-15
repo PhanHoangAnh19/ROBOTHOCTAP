@@ -562,7 +562,9 @@ onUnmounted(() => clearInterval(liveTimer))
           <tbody class="divide-y divide-slate-100">
             <tr v-for="d in devices" :key="d.id" :data-device="d.name" :data-live="isLive(d) || undefined"
               :class="isLive(d) ? 'bg-emerald-50' : ''">
-              <td :class="isLive(d) ? 'border-l-4 border-emerald-500 font-semibold text-emerald-900' : 'border-l-4 border-transparent'" class="py-2.5 pl-2 pr-3 font-medium">{{ d.name }}</td>
+              <td :class="isLive(d) ? 'border-l-4 border-emerald-500 font-semibold text-emerald-900' : 'border-l-4 border-transparent'" class="py-2.5 pl-2 pr-3 font-medium">{{ d.name }}
+                <span v-if="d.self_registered" class="ml-1 rounded bg-brand-50 px-1.5 py-0.5 text-[11px] font-medium text-brand-700" data-part="self-registered">Tự đăng ký</span>
+              </td>
               <td class="py-2.5 pr-3 text-slate-500">{{ d.description || '—' }}</td>
               <td class="py-2.5 pr-3 font-mono text-xs tracking-wider" data-pair-code>{{ d.pair_code || '—' }}</td>
               <td class="py-2.5 pr-3 text-slate-500">{{ d.student_nickname || 'Chưa ghép' }}</td>
@@ -595,7 +597,9 @@ onUnmounted(() => clearInterval(liveTimer))
         <li v-for="d in devices" :key="d.id" :data-device="d.name" :data-live="isLive(d) || undefined"
           :class="isLive(d) ? 'border-emerald-400 bg-emerald-50 ring-2 ring-emerald-200' : 'border-slate-200'" class="rounded-xl border p-3">
           <div class="flex items-center justify-between gap-2">
-            <p class="min-w-0 truncate font-medium">{{ d.name }}</p>
+            <p class="min-w-0 truncate font-medium">{{ d.name }}
+              <span v-if="d.self_registered" class="ml-1 rounded bg-brand-50 px-1.5 py-0.5 text-[11px] font-medium text-brand-700">Tự đăng ký</span>
+            </p>
             <button :disabled="deviceBusy" :aria-label="d.is_active ? 'Tắt robot' : 'Bật robot'" @click="toggleDevice(d)"
               :class="d.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'"
               class="shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium">{{ d.is_active ? 'Đang bật' : 'Đã tắt' }}</button>

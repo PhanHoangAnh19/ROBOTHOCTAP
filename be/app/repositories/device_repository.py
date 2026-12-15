@@ -5,7 +5,7 @@ import secrets
 _PAIR_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 _COLUMNS = ("robot_id AS id, robot_name AS name, robot_description AS description, is_active, created_at, "
             "pair_code, (SELECT nickname FROM students s WHERE s.robot_id = robots.robot_id) AS student_nickname, "
-            "access_token_digest IS NOT NULL AS has_token, last_seen_at")
+            "access_token_digest IS NOT NULL AS has_token, last_seen_at, register_digest IS NOT NULL AS self_registered")
 
 
 def new_pair_code():
@@ -29,6 +29,23 @@ def insert(connection, name, description, is_active):
         "RETURNING robot_id",
         (name, description, is_active, new_pair_code()),
     ).fetchone()["robot_id"]
+
+
+def find_by_register_digest(connection, register_digest):
+    return connection.execute(
+        "SELECT r.robot_id AS id, r.robot_name AS name, r.pair_code, r.is_active, "
+        "EXISTS (SELECT 1 FROM students s WHERE s.robot_id = r.robot_id) AS paired "
+        "FROM robots r WHERE r.register_digest = %s", (register_digest,),
+    ).fetchone()
+
+
+def insert_self_registered(connection, name, register_digest):
+    connection.execute(
+        "INSERT INTO robots (robot_name, robot_description, is_active, pair_code, register_digest) "
+        "VALUES (%s, 'Robot tự đăng ký', TRUE, %s, %s) ON CONFLICT DO NOTHING",
+        (name, new_pair_code(), register_digest),
+    )
+    return find_by_register_digest(connection, register_digest)
 
 
 def update(connection, device_id, name, description, is_active):
@@ -71,7 +88,7 @@ def find_by_pair_code(connection, pair_code):
 def claim_state(connection, pair_code):
     """Robot theo mã ghép: đã có bé dùng chưa, đã nhận token chưa."""
     return connection.execute(
-        "SELECT r.robot_id AS id, r.is_active, r.access_token_digest IS NOT NULL AS has_token, "
+        "SELECT r.robot_id AS id, r.is_active, r.access_token_digest IS NOT NULL AS has_token, r.register_digest, "
         "EXISTS (SELECT 1 FROM students s WHERE s.robot_id = r.robot_id) AS paired "
         "FROM robots r WHERE r.pair_code = %s",
         (pair_code,),

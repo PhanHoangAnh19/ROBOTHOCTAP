@@ -1,14 +1,31 @@
+import json
 import os
+import secrets
 import threading
 import time
+import socket
+from urllib.parse import urlparse
+
 import requests
 
 from .llm_client import AI_DIR, _load_dotenv
 
 # Token robot tự nhận được lưu ở đây (đã nằm trong .gitignore) để lần bật sau dùng lại, không phải ghép lại.
 TOKEN_FILE = os.path.join(AI_DIR, ".robot_token")
+# Bí mật riêng robot tự sinh lần đầu bật máy (đã .gitignore): chứng minh "đúng robot này" khi nhận token.
+IDENTITY_FILE = os.path.join(AI_DIR, ".robot_identity")
 CLAIM_INTERVAL_SECONDS = 5.0
 HEARTBEAT_SECONDS = 60.0
+
+
+def _lan_ip() -> str:
+    """IP của máy trong mạng Wi-Fi (không gửi gói tin nào, chỉ hỏi hệ điều hành tuyến đường)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("8.8.8.8", 80))
+            return sock.getsockname()[0]
+    except OSError:
+        return ""
 
 
 class BackendEventPublisher:
@@ -22,6 +39,9 @@ class BackendEventPublisher:
       -> TỰ NHẬN: nếu có ROBOT_PAIR_CODE (mã ghép in trên tem QR của robot), robot hỏi backend mỗi 5 giây
       (POST /api/v1/devices/claim); khi phụ huynh quét QR và ghép con xong, backend trả token một lần,
       robot lưu vào ai/.robot_token. Phụ huynh không phải nhập key nào.
+    - Không đặt ROBOT_PAIR_CODE: robot TỰ ĐĂNG KÝ (POST /api/v1/devices/register bằng bí mật tự sinh lưu ở
+      ai/.robot_identity), nhận mã ghép riêng và HIỆN MÃ QR trên màn hình (pairing_screen). Mọi robot cài cùng
+      một thẻ nhớ, không cần admin tạo trước hay in tem. Chỉ robot giữ bí mật mới nhận được token.
     - Tự phục hồi: nhịp tim 60 giây bị từ chối (admin Thu hồi token) -> robot tự nhận token mới bằng mã ghép,
       không ai phải vào máy xóa file token. Đổi bé dùng robot: phụ huynh bỏ ghép / ghép lại trên web, token giữ nguyên.
     Biến môi trường hoặc ai/.env: BACKEND_BASE_URL (mặc định http://127.0.0.1:8000; Raspberry Pi đặt IP máy chạy
@@ -50,8 +70,105 @@ class BackendEventPublisher:
         # Tách bộ đếm thời gian gửi theo từng khóa sự kiện riêng để Tư thế & Tập trung không chặn nhau
         self.last_sent_by_key: dict[str, float] = {}
         self.pair_code = os.environ.get("ROBOT_PAIR_CODE", "").strip()
-        if auto_claim and not self.robot_token and self.pair_code:
-            threading.Thread(target=self._claim_loop, name="robot-claim", daemon=True).start()
+        self.pair_url: str | None = None
+        self.device_secret = self._read_identity()
+        # Không đặt ROBOT_PAIR_CODE -> robot tự đăng ký với backend và hiện mã QR ghép trên màn hình
+        self.self_register = os.environ.get("ROBOT_SELF_REGISTER", "1") != "0"
+        if auto_claim and not self.robot_token:
+            if self.pair_code:
+                threading.Thread(target=self._claim_loop, name="robot-claim", daemon=True).start()
+            elif self.self_register:
+                threading.Thread(target=self._register_loop, name="robot-register", daemon=True).start()
+
+    @property
+    def pairing_screen(self) -> dict | None:
+        """Đang chờ phụ huynh ghép -> {"code", "url"} để hiện mã QR trên màn hình robot; đã có token -> None."""
+        if self.robot_token or not self.pair_code:
+            return None
+        return {"code": self.pair_code, "url": self.pair_url or self._default_pair_url()}
+
+    def _default_pair_url(self) -> str:
+        """Link trong mã QR. Ưu tiên PUBLIC_WEB_URL của backend, rồi WEB_BASE_URL; mặc định dashboard cùng máy
+        backend, cổng 5173 — địa chỉ 127.0.0.1/localhost đổi sang IP Wi-Fi để điện thoại mở được."""
+        web = os.environ.get("WEB_BASE_URL", "").rstrip("/")
+        if not web:
+            host = urlparse(self.base_url).hostname or "127.0.0.1"
+            if host in ("127.0.0.1", "localhost"):
+                host = _lan_ip() or host
+            web = f"http://{host}:5173"
+        return f"{web}/ghep-robot?ma={self.pair_code}"
+
+    @staticmethod
+    def _read_identity() -> str:
+        try:
+            with open(IDENTITY_FILE, encoding="utf-8") as f:
+                return json.load(f).get("device_secret", "")
+        except (OSError, ValueError):
+            return ""
+
+    def _ensure_identity(self) -> str:
+        if not self.device_secret:
+            self.device_secret = secrets.token_urlsafe(32)
+            with open(IDENTITY_FILE, "w", encoding="utf-8") as f:
+                json.dump({"device_secret": self.device_secret}, f)
+            try:
+                os.chmod(IDENTITY_FILE, 0o600)
+            except OSError:
+                pass
+        return self.device_secret
+
+    @staticmethod
+    def _hardware_label() -> str:
+        """Nhãn dễ nhận ra trên trang Quản trị: ROBOT_LABEL, hoặc 4 số cuối serial Raspberry Pi."""
+        label = os.environ.get("ROBOT_LABEL", "").strip()
+        if label:
+            return label[:40]
+        try:
+            with open("/proc/cpuinfo", encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("Serial"):
+                        return "Pi-" + line.split(":")[1].strip()[-4:].upper()
+        except OSError:
+            pass
+        return ""
+
+    def register_once(self) -> str:
+        """Tự đăng ký (gọi lại khi khởi động vẫn ra đúng robot cũ). Trả "ok", "offline", "forbidden" hoặc "http_.."."""
+        headers = {}
+        if os.environ.get("ROBOT_PROVISION_KEY"):
+            headers["X-Provision-Key"] = os.environ["ROBOT_PROVISION_KEY"]
+        try:
+            res = requests.post(f"{self.base_url}/api/v1/devices/register", headers=headers, timeout=3,
+                                json={"device_secret": self._ensure_identity(), "label": self._hardware_label()})
+        except Exception:
+            return "offline"
+        if res.status_code != 200:
+            return "forbidden" if res.status_code == 403 else f"http_{res.status_code}"
+        body = res.json()
+        body = body.get("data", body)
+        self.pair_code, self.pair_url = body["pair_code"], body.get("pair_url")
+        return "ok"
+
+    def _register_loop(self):
+        """Robot chưa có token, không cài sẵn mã ghép: tự đăng ký -> hiện QR -> chờ phụ huynh ghép -> nhận token."""
+        while not self.robot_token:
+            state = self.register_once()
+            if state == "ok":
+                break
+            if state == "forbidden":
+                print("⚠️ Backend không cho robot tự đăng ký (sai ROBOT_PROVISION_KEY hoặc robot đã bị tắt).")
+            time.sleep(CLAIM_INTERVAL_SECONDS if state == "offline" else 30.0)
+        if self.robot_token:
+            return
+        print(f"📱 Phụ huynh quét mã QR trên màn hình robot (mã ghép {self.pair_code}) để ghép với con.")
+        while not self.robot_token:
+            state = self.claim_once()
+            if state == "ok":
+                print("✅ Đã ghép với bé: robot nhận token và lưu lại, từ giờ cảnh báo gửi về đúng trang của bé.")
+                return
+            if state == "not_found":  # admin xóa robot -> đăng ký lại, ra mã ghép mới
+                self.register_once()
+            time.sleep(CLAIM_INTERVAL_SECONDS)
 
     # URL đổi theo việc đã có token hay chưa (robot có thể nhận token giữa chừng khi đang chạy).
     @property
@@ -77,7 +194,10 @@ class BackendEventPublisher:
     def claim_once(self) -> str:
         """Hỏi backend một lần. Trả "ok" (đã nhận + lưu token), "waiting" (chưa ai ghép) hoặc lý do lỗi."""
         try:
-            res = requests.post(f"{self.base_url}/api/v1/devices/claim", json={"pair_code": self.pair_code}, timeout=3)
+            payload = {"pair_code": self.pair_code}
+            if self.device_secret:
+                payload["device_secret"] = self.device_secret
+            res = requests.post(f"{self.base_url}/api/v1/devices/claim", json=payload, timeout=3)
         except Exception:
             return "offline"
         if res.status_code == 200:
@@ -117,7 +237,10 @@ class BackendEventPublisher:
                     return "recovered"
             except Exception:
                 return "offline"
-        # 2) Hỏi lại token mới bằng mã ghép (backend chỉ cấp khi robot đã được ghép với bé và chưa có token)
+        # 2) Hỏi lại token mới bằng mã ghép (backend chỉ cấp khi robot đã được ghép với bé và chưa có token).
+        #    Robot tự đăng ký không cài sẵn mã ghép -> hỏi lại mã của mình bằng bí mật riêng.
+        if not self.pair_code and self.device_secret and self.self_register:
+            self.register_once()
         if self.pair_code and self.claim_once() == "ok":
             return "recovered"
         return "rejected"

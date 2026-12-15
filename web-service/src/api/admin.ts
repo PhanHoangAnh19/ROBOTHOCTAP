@@ -17,6 +17,8 @@ export interface Device {
   has_token: boolean
   /** Lần cuối robot gọi API bằng token (cảnh báo / log câu hỏi / nhịp tim 60 giây) */
   last_seen_at: string | null
+  /** Robot tự đăng ký lúc bật máy (hiện mã QR trên màn hình), không do admin tạo tay */
+  self_registered: boolean
 }
 
 export interface DevicePayload {

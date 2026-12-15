@@ -1,11 +1,13 @@
 # Tầng route: CRUD thiết bị và quản lý token robot dành cho admin.
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header
 
 from app.api.dependencies import Connection, Page, get_current_device, require_roles
 from app.common.response import response
-from app.schemas.devices import ClaimPayload, ClaimResponse, DevicePayload, DeviceResponse, DeviceTokenResponse
+from app.schemas.devices import (
+    ClaimPayload, ClaimResponse, DevicePayload, DeviceResponse, DeviceTokenResponse, RegisterPayload, RegisterResponse,
+)
 from app.services import device_service
 
 router = APIRouter(prefix="/devices", tags=["devices"], dependencies=[Depends(require_roles("admin"))])
@@ -15,7 +17,14 @@ claim_router = APIRouter(prefix="/devices", tags=["devices"])
 
 @claim_router.post("/claim", response_model=ClaimResponse)
 def claim(payload: ClaimPayload, connection: Connection):
-    return response(device_service.claim_token(connection, payload.pair_code))
+    return response(device_service.claim_token(connection, payload.pair_code, payload.device_secret))
+
+
+@claim_router.post("/register", response_model=RegisterResponse)
+def register(payload: RegisterPayload, connection: Connection,
+             x_provision_key: Annotated[str | None, Header()] = None):
+    """Robot tự đăng ký lần đầu bật máy, nhận mã ghép để hiện mã QR trên màn hình (không cần đăng nhập)."""
+    return response(device_service.self_register(connection, payload.device_secret, payload.label, x_provision_key))
 
 
 @claim_router.post("/heartbeat")

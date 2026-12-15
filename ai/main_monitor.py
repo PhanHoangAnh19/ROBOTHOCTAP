@@ -48,6 +48,7 @@ try:
     from ai.clients.llm_client import PageTutorClient
     from ai.prompts.llm_socratic import SOCRATIC_SYSTEM_PROMPT
     from ai.utils.image_optimizer import optimize_for_llm
+    from ai.utils.pairing_screen import draw_pairing_overlay
 except ImportError:
     from detectors.posture_math import calculate_shoulder_tilt, calculate_neck_tilt, calculate_head_desk_proxy
     from detectors.face_attention import calculate_ear_single_eye, estimate_head_pose_yaw_pitch
@@ -59,6 +60,7 @@ except ImportError:
     from clients.llm_client import PageTutorClient
     from prompts.llm_socratic import SOCRATIC_SYSTEM_PROMPT
     from utils.image_optimizer import optimize_for_llm
+    from utils.pairing_screen import draw_pairing_overlay
 
 PAGE_MODE = "DAY_HOC"  # Chế độ gợi mở Socratic cho bài trên trang vở
 DEFAULT_PAGE_QUESTION = "Con đang làm bài trên trang vở này, Robot gợi ý giúp con từng bước nhé."
@@ -469,6 +471,11 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             llm_text = ("AI: dang doc trang vo..." if llm_state["busy"]
                         else f"AI: {llm_state['status']} ({llm_state['latency_ms'] / 1000:.1f}s) - xem console")
             cv2.putText(frame, llm_text, (20, 58), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 2)
+
+        # Robot chưa ghép với bé nào -> hiện mã QR ghép trên màn hình (tự biến mất khi đã nhận token)
+        pairing = publisher.pairing_screen
+        if pairing:
+            draw_pairing_overlay(frame, pairing)
 
         cv2.imshow("Robot Hoc Tap - Monitor", frame)
         key = cv2.waitKey(1) & 0xFF

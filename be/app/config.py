@@ -30,6 +30,13 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-2.5-flash"
     # Cho phụ huynh tự tạo tài khoản ở trang /dang-ky (tắt: chỉ admin tạo tài khoản).
     allow_parent_signup: bool = True
+    # Robot tự đăng ký lần đầu bật máy (hiện mã QR ghép trên màn hình, không cần admin tạo trước / in tem).
+    allow_robot_self_register: bool = True
+    # Nếu đặt: robot phải gửi kèm khóa này (header X-Provision-Key) mới tự đăng ký được — ghi sẵn trong thẻ nhớ
+    # cài cho mọi robot của nhóm, người ngoài không tạo robot rác được.
+    robot_provision_key: SecretStr = SecretStr("")
+    # Địa chỉ web dashboard mà điện thoại phụ huynh mở được (vd http://192.168.1.10:5173), để robot in vào mã QR.
+    public_web_url: str = ""
 
 
 @lru_cache
