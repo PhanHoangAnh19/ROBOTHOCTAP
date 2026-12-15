@@ -22,6 +22,8 @@ class BackendEventPublisher:
       -> TỰ NHẬN: nếu có ROBOT_PAIR_CODE (mã ghép in trên tem QR của robot), robot hỏi backend mỗi 5 giây
       (POST /api/v1/devices/claim); khi phụ huynh quét QR và ghép con xong, backend trả token một lần,
       robot lưu vào ai/.robot_token. Phụ huynh không phải nhập key nào.
+    - Tự phục hồi: nhịp tim 60 giây bị từ chối (admin Thu hồi token) -> robot tự nhận token mới bằng mã ghép,
+      không ai phải vào máy xóa file token. Đổi bé dùng robot: phụ huynh bỏ ghép / ghép lại trên web, token giữ nguyên.
     Biến môi trường hoặc ai/.env: BACKEND_BASE_URL (mặc định http://127.0.0.1:8000; Raspberry Pi đặt IP máy chạy
     backend, vd http://192.168.1.10:8000), ROBOT_PAIR_CODE, ROBOT_API_TOKEN.
     Tuân thủ Luật bảo vệ dữ liệu trẻ em 2026 (Q11): 0 byte ảnh gửi qua sensor-event.
@@ -93,17 +95,48 @@ class BackendEventPublisher:
             return "waiting"
         return {404: "not_found", 409: "already_claimed"}.get(res.status_code, f"http_{res.status_code}")
 
+    def check_connection(self) -> str:
+        """Gửi nhịp tim một lần và TỰ PHỤC HỒI khi token bị từ chối (admin thu hồi / cấp lại token):
+        robot thật không cần ai vào xóa file token.
+        Trả "ok", "offline", "no_token", "recovered" (đã đổi sang token mới) hoặc "rejected" (chưa phục hồi được)."""
+        if not self.robot_token:
+            return "no_token"
+        try:
+            res = requests.post(f"{self.base_url}/api/v1/devices/heartbeat", headers=self._device_headers(), timeout=3)
+        except Exception:
+            return "offline"
+        if res.status_code != 401:
+            return "ok"
+        # 1) Token trong file khác token đang dùng (vd biến ROBOT_API_TOKEN cũ đè lên token đã tự nhận) -> thử nó
+        saved = self._read_saved_token()
+        if saved and saved != self.robot_token:
+            try:
+                if requests.post(f"{self.base_url}/api/v1/devices/heartbeat",
+                                 headers={"Authorization": f"Bearer {saved}"}, timeout=3).status_code != 401:
+                    self.robot_token = saved
+                    return "recovered"
+            except Exception:
+                return "offline"
+        # 2) Hỏi lại token mới bằng mã ghép (backend chỉ cấp khi robot đã được ghép với bé và chưa có token)
+        if self.pair_code and self.claim_once() == "ok":
+            return "recovered"
+        return "rejected"
+
     def start_heartbeat(self):
-        """Mỗi 60 giây báo backend "robot đang chạy" (chỉ token, không dữ liệu): trang Quản trị → Robot tô sáng
-        robot đang hoạt động, để biết token nào đang được dùng."""
+        """Luồng nền: mỗi 60 giây báo backend "robot đang chạy" (chỉ token, không dữ liệu) để trang Quản trị → Robot
+        tô sáng robot đang dùng. Token bị thu hồi -> tự nhận token mới bằng mã ghép (thử lại mỗi 10 giây)."""
         def loop():
+            warned = False
             while True:
-                if self.robot_token:
-                    try:
-                        requests.post(f"{self.base_url}/api/v1/devices/heartbeat", headers=self._device_headers(), timeout=3)
-                    except Exception:
-                        pass
-                time.sleep(HEARTBEAT_SECONDS)
+                state = self.check_connection()
+                if state == "recovered":
+                    print("🔑 Token cũ đã bị thu hồi — robot đã tự nhận token mới, cảnh báo tiếp tục gửi về bé đã ghép.")
+                    warned = False
+                elif state == "rejected" and not warned:
+                    print("⚠️ Token robot bị từ chối. Robot sẽ tự nhận token mới khi admin Thu hồi token "
+                          + (f"(mã ghép {self.pair_code})." if self.pair_code else "— cần đặt ROBOT_PAIR_CODE để tự nhận."))
+                    warned = True
+                time.sleep(10.0 if state == "rejected" else HEARTBEAT_SECONDS)
         threading.Thread(target=loop, name="robot-heartbeat", daemon=True).start()
 
     def _claim_loop(self):
