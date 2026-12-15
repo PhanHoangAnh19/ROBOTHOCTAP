@@ -64,19 +64,31 @@ export const classStudents = (id: number) => request<Student[]>('GET', `/api/v1/
 export const studentEvents = (studentId?: number, limit = 20) =>
   request<StudentEvents>('GET', `/api/v1/student-events?limit=${limit}${studentId ? `&student_id=${studentId}` : ''}`)
 
-// ── Bài tập: giáo viên giao theo lớp, phụ huynh đánh dấu con đã làm xong ────
+// ── Bài tập: giáo viên giao theo lớp, phụ huynh nộp bài làm của con BẰNG CHỮ, giáo viên nhận xét ──
+// (brief: dashboard không nhận ảnh, không lưu ảnh → đề bài có thể kèm link tài liệu thay cho ảnh)
+export interface Submission {
+  student_id: number
+  nickname: string
+  answer: string
+  submitted_at: string
+  feedback: string | null
+  reviewed_at: string | null
+}
+
 export interface Homework {
   id: number
   class_id: number
   class_name: string
   title: string
   description: string
+  resource_url: string | null
   due_date: string | null
   created_at: string
   student_count: number
-  /** Biệt danh các bé đã làm xong */
-  done_students: string[]
+  submissions: Submission[]
 }
+
+export type HomeworkStatus = 'todo' | 'submitted' | 'reviewed'
 
 export interface ChildHomework {
   id: number
@@ -84,23 +96,38 @@ export interface ChildHomework {
   class_name: string
   title: string
   description: string
+  resource_url: string | null
   due_date: string | null
   created_at: string
-  done: boolean
-  done_at: string | null
+  status: HomeworkStatus
+  answer: string
+  submitted_at: string | null
+  feedback: string | null
+  reviewed_at: string | null
 }
 
-export type HomeworkPayload = { title: string; description: string; due_date: string | null }
+export type HomeworkPayload = { title: string; description: string; resource_url: string | null; due_date: string | null }
 
 export const listHomework = () => request<Homework[]>('GET', '/api/v1/homework')
 export const classHomework = (classId: number) => request<Homework[]>('GET', `/api/v1/classes/${classId}/homework`)
 export const createHomework = (classId: number, data: HomeworkPayload) =>
   request<Homework>('POST', `/api/v1/classes/${classId}/homework`, data)
 export const deleteHomework = (id: number) => request('DELETE', `/api/v1/homework/${id}`)
+export const reviewSubmission = (homeworkId: number, studentId: number, feedback: string) =>
+  request<Homework>('PUT', `/api/v1/homework/${homeworkId}/submissions/${studentId}`, { feedback })
 export const childHomework = (studentId: number) =>
   request<ChildHomework[]>('GET', `/api/v1/students/${studentId}/homework`)
-export const markHomework = (studentId: number, homeworkId: number, done: boolean) =>
-  request('PUT', `/api/v1/students/${studentId}/homework/${homeworkId}`, { done })
+export const submitHomework = (studentId: number, homeworkId: number, answer: string) =>
+  request('PUT', `/api/v1/students/${studentId}/homework/${homeworkId}`, { answer })
+export const withdrawHomework = (studentId: number, homeworkId: number) =>
+  request('DELETE', `/api/v1/students/${studentId}/homework/${homeworkId}`)
+
+/** "2026-12-15T10:38:38.23+07:00" -> "15/12 10:38" (giờ máy người dùng) */
+export function shortDateTime(iso: string): string {
+  const d = new Date(iso)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
 
 // ── Thống kê cảnh báo của một bé (theo ngày, giờ Việt Nam) ─────────────────
 export interface StatCounts {

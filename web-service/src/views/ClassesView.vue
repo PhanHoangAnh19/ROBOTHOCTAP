@@ -1,15 +1,15 @@
 <script setup lang="ts">
 // Trang giáo viên: tạo lớp, gửi mã lớp cho phụ huynh, xem các bé đã vào lớp và hoạt động gần đây của lớp.
 // Giáo viên chỉ thấy lớp của mình; admin xem được mọi lớp nhưng KHÔNG tạo / sửa / xóa (backend trả 403).
-// Giáo viên giao bài tập cho cả lớp và xem bé nào đã làm xong (phụ huynh đánh dấu).
+// Giáo viên giao bài tập cho cả lớp (chữ + link tài liệu, không ảnh), xem bài phụ huynh nộp và viết nhận xét.
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ClipboardList, Copy, GraduationCap, Plus, RefreshCw, RotateCw, Trash2, UserMinus } from 'lucide-vue-next'
 import { auth } from '@/stores/auth'
 import { AdminApiError } from '@/api/admin'
 import {
   classHomework, classStudents, createClass, createHomework, deleteClass, deleteHomework, isOverdue, leaveClass,
-  listClasses, renewClassCode, shortDate, studentEvents,
-  type Homework, type SchoolClass, type Student, type StudentEvent,
+  listClasses, renewClassCode, reviewSubmission, shortDate, shortDateTime, studentEvents,
+  type Homework, type SchoolClass, type Student, type StudentEvent, type Submission,
 } from '@/api/family'
 
 type Notice = { kind: 'ok' | 'error'; text: string } | null
@@ -23,7 +23,9 @@ const busy = ref(false)
 const notice = ref<Notice>(null)
 const newName = ref('')
 const homework = ref<Homework[]>([])
-const hwForm = reactive({ title: '', description: '', due_date: '' })
+const hwForm = reactive({ title: '', description: '', resource_url: '', due_date: '' })
+/** Nhận xét đang gõ, theo khóa "bài-bé" */
+const feedbackDraft = reactive<Record<string, string>>({})
 /** Admin chỉ xem */
 const readOnly = computed(() => auth.role === 'admin')
 
@@ -135,10 +137,25 @@ async function addHomework() {
   const title = hwForm.title.trim()
   if (!title) return (notice.value = { kind: 'error', text: 'Nhập tên bài tập' })
   const ok = await run(
-    () => createHomework(selected.value!.id, { title, description: hwForm.description.trim(), due_date: hwForm.due_date || null }),
+    () =>
+      createHomework(selected.value!.id, {
+        title,
+        description: hwForm.description.trim(),
+        resource_url: hwForm.resource_url.trim() || null,
+        due_date: hwForm.due_date || null,
+      }),
     `Đã giao bài "${title}" cho lớp ${selected.value.name}`,
   )
-  if (ok) Object.assign(hwForm, { title: '', description: '', due_date: '' })
+  if (ok) Object.assign(hwForm, { title: '', description: '', resource_url: '', due_date: '' })
+}
+
+const fbKey = (h: Homework, sub: Submission) => `${h.id}-${sub.student_id}`
+
+async function review(h: Homework, sub: Submission) {
+  const key = fbKey(h, sub)
+  const feedback = (feedbackDraft[key] ?? '').trim()
+  if (!feedback) return (notice.value = { kind: 'error', text: 'Nhập nhận xét trước khi gửi' })
+  if (await run(() => reviewSubmission(h.id, sub.student_id, feedback), `Đã nhận xét bài của "${sub.nickname}"`)) delete feedbackDraft[key]
 }
 
 function removeHomework(h: Homework) {
@@ -228,27 +245,50 @@ onMounted(load)
               class="rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-500" />
             <input v-model="hwForm.due_date" type="date" aria-label="Hạn nộp"
               class="rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-500" />
-            <textarea v-model="hwForm.description" maxlength="1000" rows="2" placeholder="Mô tả / hướng dẫn (không bắt buộc)" aria-label="Mô tả bài tập"
+            <textarea v-model="hwForm.description" maxlength="1000" rows="2" placeholder="Đề bài / hướng dẫn, vd: Điền dấu <, >, = vào chỗ chấm: 5 ... 8" aria-label="Mô tả bài tập"
+              class="rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-500 sm:col-span-2" />
+            <input v-model="hwForm.resource_url" type="url" maxlength="300" placeholder="Link tài liệu (không bắt buộc), vd https://drive.google.com/..." aria-label="Link tài liệu"
               class="rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-500" />
             <button type="submit" :disabled="busy"
               class="inline-flex items-center justify-center gap-1.5 self-start rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-60">
               <Plus class="size-4" /> Giao bài
             </button>
           </form>
-          <ul v-if="homework.length" class="mt-2 divide-y divide-slate-100">
-            <li v-for="h in homework" :key="h.id" :data-homework="h.title" class="flex items-start gap-3 py-2.5 text-sm">
-              <div class="min-w-0 flex-1">
-                <p class="font-medium">{{ h.title }}</p>
-                <p v-if="h.description" class="break-words text-slate-500">{{ h.description }}</p>
-                <p class="mt-0.5 text-xs text-slate-400">
-                  <template v-if="h.due_date">Hạn
-                    <span :class="isOverdue(h.due_date) ? 'font-semibold text-rose-600' : ''">{{ shortDate(h.due_date) }}</span> ·
-                  </template>
-                  <span data-done-count>{{ h.done_students.length }}/{{ h.student_count }} bé đã xong</span>
-                  <template v-if="h.done_students.length">: {{ h.done_students.join(', ') }}</template>
-                </p>
+          <p v-if="!readOnly" class="mt-1 text-xs text-slate-400">
+            Đề bài và bài nộp chỉ bằng chữ (không ảnh, theo nguyên tắc bảo vệ dữ liệu trẻ em). Cần hình minh họa thì dán link tài liệu.
+          </p>
+          <ul v-if="homework.length" class="mt-2 space-y-3">
+            <li v-for="h in homework" :key="h.id" :data-homework="h.title" class="rounded-xl border border-slate-200 p-3 text-sm">
+              <div class="flex items-start gap-3">
+                <div class="min-w-0 flex-1">
+                  <p class="font-medium">{{ h.title }}</p>
+                  <p v-if="h.description" class="whitespace-pre-line break-words text-slate-600">{{ h.description }}</p>
+                  <a v-if="h.resource_url" :href="h.resource_url" target="_blank" rel="noopener noreferrer" class="text-brand-600 underline">Mở tài liệu</a>
+                  <p class="mt-0.5 text-xs text-slate-400">
+                    <template v-if="h.due_date">Hạn
+                      <span :class="isOverdue(h.due_date) ? 'font-semibold text-rose-600' : ''">{{ shortDate(h.due_date) }}</span> ·
+                    </template>
+                    <span data-done-count>{{ h.submissions.length }}/{{ h.student_count }} bé đã nộp</span>
+                  </p>
+                </div>
+                <button v-if="!readOnly" :disabled="busy" :aria-label="`Xóa bài ${h.title}`" class="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600" @click="removeHomework(h)"><Trash2 class="size-4" /></button>
               </div>
-              <button v-if="!readOnly" :disabled="busy" :aria-label="`Xóa bài ${h.title}`" class="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600" @click="removeHomework(h)"><Trash2 class="size-4" /></button>
+
+              <!-- Bài nộp của từng bé -->
+              <ul v-if="h.submissions.length" class="mt-2 space-y-2 border-t border-slate-100 pt-2">
+                <li v-for="sub in h.submissions" :key="sub.student_id" :data-submission="sub.nickname" class="rounded-lg bg-slate-50 px-3 py-2">
+                  <p class="text-xs text-slate-500"><b class="text-slate-800">{{ sub.nickname }}</b> nộp lúc {{ shortDateTime(sub.submitted_at) }}</p>
+                  <p class="whitespace-pre-line break-words">{{ sub.answer || '(không có nội dung)' }}</p>
+                  <p v-if="sub.feedback" class="mt-1 rounded bg-emerald-50 px-2 py-1 text-emerald-800" data-part="feedback">Nhận xét: {{ sub.feedback }}</p>
+                  <form v-else-if="!readOnly" class="mt-1.5 flex gap-2" @submit.prevent="review(h, sub)">
+                    <input v-model="feedbackDraft[fbKey(h, sub)]" maxlength="500" :aria-label="`Nhận xét bài của ${sub.nickname}`" placeholder="Nhận xét, vd: Con làm đúng hết, giỏi lắm!"
+                      class="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm outline-none focus:border-brand-500" />
+                    <button type="submit" :disabled="busy || !(feedbackDraft[fbKey(h, sub)] ?? '').trim()"
+                      class="rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">Gửi</button>
+                  </form>
+                  <p v-else class="mt-1 text-xs text-slate-400">Chưa nhận xét</p>
+                </li>
+              </ul>
             </li>
           </ul>
           <p v-else class="mt-2 text-sm text-slate-400">Chưa giao bài tập nào.</p>

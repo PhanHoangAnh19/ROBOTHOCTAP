@@ -6,8 +6,9 @@ from fastapi import APIRouter, Depends, Query
 from app.api.dependencies import Connection, require_roles
 from app.common.response import response
 from app.schemas.family import (
-    ClassPayload, ClassResponse, DonePayload, HomeworkPayload, HomeworkResponse, JoinPayload, PairPayload,
+    ClassPayload, ClassResponse, FeedbackPayload, HomeworkPayload, HomeworkResponse, JoinPayload, PairPayload,
     StatusResponse, StudentEventsResponse, StudentHomework, StudentPayload, StudentResponse, StudentStatsResponse,
+    SubmitPayload,
 )
 from app.services import family_service as service
 
@@ -96,8 +97,14 @@ def student_homework(student_id: int, connection: Connection, session: Parent):
 
 
 @students_router.put("/{student_id}/homework/{homework_id}", response_model=StatusResponse)
-def mark_homework(student_id: int, homework_id: int, payload: DonePayload, connection: Connection, session: Parent):
-    return response(service.mark_homework(connection, session, student_id, homework_id, payload.done))
+def submit_homework(student_id: int, homework_id: int, payload: SubmitPayload, connection: Connection, session: Parent):
+    """Phụ huynh nộp (hoặc nộp lại khi giáo viên chưa nhận xét) bài làm của con bằng chữ."""
+    return response(service.submit_homework(connection, session, student_id, homework_id, payload.answer))
+
+
+@students_router.delete("/{student_id}/homework/{homework_id}", response_model=StatusResponse)
+def withdraw_homework(student_id: int, homework_id: int, connection: Connection, session: Parent):
+    return response(service.withdraw_homework(connection, session, student_id, homework_id))
 
 
 @students_router.get("/{student_id}/stats", response_model=StudentStatsResponse)
@@ -119,6 +126,12 @@ def create_homework(class_id: int, payload: HomeworkPayload, connection: Connect
 @homework_router.get("", response_model=list[HomeworkResponse])
 def list_homework(connection: Connection, session: Staff):
     return response(service.list_homework(connection, session))
+
+
+@homework_router.put("/{homework_id}/submissions/{student_id}", response_model=HomeworkResponse)
+def review_submission(homework_id: int, student_id: int, payload: FeedbackPayload, connection: Connection,
+                      session: Teacher):
+    return response(service.review_submission(connection, session, homework_id, student_id, payload.feedback))
 
 
 @homework_router.delete("/{homework_id}", response_model=StatusResponse)

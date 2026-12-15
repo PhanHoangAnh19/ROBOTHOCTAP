@@ -1,14 +1,15 @@
 <script setup lang="ts">
 // Trang phụ huynh: tạo hồ sơ con (biệt danh + khối lớp), ghép robot bằng mã ghép, vào lớp bằng mã lớp của giáo viên;
-// mỗi bé có 3 tab: thống kê cảnh báo 7 ngày, bài tập giáo viên giao (đánh dấu đã xong), hoạt động gần đây.
+// mỗi bé có 3 tab: thống kê cảnh báo 7 ngày, bài tập (gõ bài làm của con rồi mới bấm Nộp — chỉ chữ, không ảnh,
+// theo brief), hoạt động gần đây.
 // Phụ huynh chỉ thấy con của mình (backend lọc theo tài khoản).
 import { onMounted, reactive, ref } from 'vue'
 import { Bot, GraduationCap, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
 import ChildStatsPanel from '@/components/ChildStatsPanel.vue'
 import { AdminApiError } from '@/api/admin'
 import {
-  childHomework, childStats, createStudent, deleteStudent, isOverdue, joinClass, leaveClass, listStudents, markHomework,
-  pairRobot, shortDate, studentEvents, unpairRobot, updateStudent,
+  childHomework, childStats, createStudent, deleteStudent, isOverdue, joinClass, leaveClass, listStudents, pairRobot,
+  shortDate, shortDateTime, studentEvents, submitHomework, unpairRobot, updateStudent, withdrawHomework,
   type ChildHomework, type ChildStats, type Student, type StudentEvents,
 } from '@/api/family'
 
@@ -114,11 +115,39 @@ function leave(c: Student, classId: number, className: string) {
   run(() => leaveClass(c.id, classId), `Đã rút khỏi lớp ${className}`)
 }
 
-const pendingCount = (id: number) => (homework.value[id] ?? []).filter((h) => !h.done).length
+const STATUS = {
+  todo: { label: 'Chưa nộp', cls: 'bg-amber-50 text-amber-700' },
+  submitted: { label: 'Đã nộp', cls: 'bg-sky-50 text-sky-700' },
+  reviewed: { label: 'Đã nhận xét', cls: 'bg-emerald-50 text-emerald-700' },
+} as const
 
-async function toggleDone(c: Student, h: ChildHomework) {
-  const done = !h.done
-  await run(() => markHomework(c.id, h.id, done), done ? `Đã đánh dấu "${h.title}" là con đã làm xong` : `Đã bỏ đánh dấu "${h.title}"`)
+const pendingCount = (id: number) => (homework.value[id] ?? []).filter((h) => h.status === 'todo').length
+// Bài làm đang gõ, theo khóa "bé-bài"; editingHw = bài đã nộp đang được sửa lại
+const drafts = reactive<Record<string, string>>({})
+const editingHw = ref<string | null>(null)
+const hwKey = (c: Student, h: ChildHomework) => `${c.id}-${h.id}`
+const showForm = (c: Student, h: ChildHomework) => h.status === 'todo' || editingHw.value === hwKey(c, h)
+
+function editSubmission(c: Student, h: ChildHomework) {
+  drafts[hwKey(c, h)] = h.answer
+  editingHw.value = hwKey(c, h)
+}
+
+async function submit(c: Student, h: ChildHomework) {
+  const key = hwKey(c, h)
+  const answer = (drafts[key] ?? '').trim()
+  if (!answer) return (notice.value = { kind: 'error', text: 'Gõ bài làm của con trước khi nộp' })
+  const again = h.status === 'submitted'
+  if (await run(() => submitHomework(c.id, h.id, answer), again ? `Đã nộp lại "${h.title}"` : `Đã nộp bài "${h.title}"`)) {
+    delete drafts[key]
+    editingHw.value = null
+  }
+  tab[c.id] = 'homework'
+}
+
+async function withdraw(c: Student, h: ChildHomework) {
+  if (!confirm(`Rút bài đã nộp "${h.title}"? Giáo viên sẽ không thấy bài này nữa cho tới khi nộp lại.`)) return
+  await run(() => withdrawHomework(c.id, h.id), `Đã rút bài "${h.title}"`)
   tab[c.id] = 'homework'
 }
 
@@ -228,22 +257,57 @@ onMounted(load)
       </section>
 
       <section v-else-if="tab[c.id] === 'homework'" class="mt-3" data-part="homework">
-        <ul v-if="homework[c.id]?.length" class="divide-y divide-slate-100">
-          <li v-for="h in homework[c.id]" :key="h.id" :data-homework="h.title" class="flex items-start gap-3 py-2.5">
-            <input type="checkbox" :checked="h.done" :disabled="busy" :aria-label="`Con đã làm xong: ${h.title}`"
-              class="mt-1 size-4 shrink-0 accent-emerald-600" @change="toggleDone(c, h)" />
-            <div class="min-w-0 flex-1">
-              <p :class="h.done ? 'text-slate-400 line-through' : 'font-medium'">{{ h.title }}</p>
-              <p v-if="h.description" class="break-words text-sm text-slate-500">{{ h.description }}</p>
-              <p class="mt-0.5 text-xs text-slate-400">
-                Lớp {{ h.class_name }}
-                <template v-if="h.due_date"> · hạn
-                  <span :class="isOverdue(h.due_date, h.done) ? 'font-semibold text-rose-600' : ''">{{ shortDate(h.due_date) }}{{ isOverdue(h.due_date, h.done) ? ' (quá hạn)' : '' }}</span>
-                </template>
-              </p>
+        <ul v-if="homework[c.id]?.length" class="space-y-3">
+          <li v-for="h in homework[c.id]" :key="h.id" :data-homework="h.title" :data-status="h.status"
+            class="rounded-xl border border-slate-200 p-3">
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <p class="font-medium">{{ h.title }}</p>
+                <p v-if="h.description" class="whitespace-pre-line break-words text-sm text-slate-600">{{ h.description }}</p>
+                <a v-if="h.resource_url" :href="h.resource_url" target="_blank" rel="noopener noreferrer"
+                  class="text-sm text-brand-600 underline">Mở tài liệu của bài</a>
+                <p class="mt-0.5 text-xs text-slate-400">
+                  Lớp {{ h.class_name }}
+                  <template v-if="h.due_date"> · hạn
+                    <span :class="isOverdue(h.due_date, h.status !== 'todo') ? 'font-semibold text-rose-600' : ''">{{ shortDate(h.due_date) }}{{ isOverdue(h.due_date, h.status !== 'todo') ? ' (quá hạn)' : '' }}</span>
+                  </template>
+                </p>
+              </div>
+              <span :class="STATUS[h.status].cls" class="shrink-0 rounded-md px-2 py-0.5 text-xs font-semibold">{{ STATUS[h.status].label }}</span>
             </div>
-            <span :class="h.done ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'"
-              class="shrink-0 rounded-md px-2 py-0.5 text-xs font-semibold">{{ h.done ? 'Đã xong' : 'Chưa xong' }}</span>
+
+            <!-- Chưa nộp / đang sửa: gõ bài làm, có chữ mới bấm Nộp được -->
+            <form v-if="showForm(c, h)" class="mt-2" @submit.prevent="submit(c, h)">
+              <textarea v-model="drafts[hwKey(c, h)]" rows="3" maxlength="2000" :aria-label="`Bài làm của con: ${h.title}`"
+                placeholder="Gõ lại bài làm của con, vd: 5 < 8, 9 > 4, 7 = 7 ..."
+                class="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-brand-500" />
+              <div class="mt-1 flex flex-wrap items-center justify-between gap-2">
+                <span class="text-xs text-slate-400">Chỉ nộp bằng chữ — hệ thống không nhận ảnh để bảo vệ dữ liệu của trẻ.</span>
+                <div class="flex gap-2">
+                  <button v-if="h.status !== 'todo'" type="button" class="rounded-lg border border-slate-200 px-3 py-1.5 text-sm" @click="editingHw = null">Hủy</button>
+                  <button type="submit" :disabled="busy || !(drafts[hwKey(c, h)] ?? '').trim()"
+                    class="rounded-lg bg-brand-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50">
+                    {{ h.status === 'todo' ? 'Nộp bài' : 'Nộp lại' }}
+                  </button>
+                </div>
+              </div>
+            </form>
+
+            <!-- Đã nộp / đã nhận xét -->
+            <template v-else>
+              <div class="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-sm" data-part="answer">
+                <p class="text-xs text-slate-400">Bài làm đã nộp{{ h.submitted_at ? ' lúc ' + shortDateTime(h.submitted_at) : '' }}</p>
+                <p class="whitespace-pre-line break-words">{{ h.answer || '(không có nội dung)' }}</p>
+              </div>
+              <div v-if="h.status === 'reviewed'" class="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm" data-part="feedback">
+                <p class="text-xs text-emerald-700">Nhận xét của giáo viên{{ h.reviewed_at ? ' · ' + shortDateTime(h.reviewed_at) : '' }}</p>
+                <p class="whitespace-pre-line break-words text-emerald-900">{{ h.feedback }}</p>
+              </div>
+              <div v-else class="mt-2 flex gap-2">
+                <button :disabled="busy" class="rounded-lg border border-slate-200 px-3 py-1.5 text-sm hover:bg-slate-50" @click="editSubmission(c, h)">Sửa bài nộp</button>
+                <button :disabled="busy" class="rounded-lg px-3 py-1.5 text-sm text-rose-600 hover:bg-rose-50" @click="withdraw(c, h)">Rút bài</button>
+              </div>
+            </template>
           </li>
         </ul>
         <p v-else class="text-sm text-slate-400">

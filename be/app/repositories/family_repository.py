@@ -138,22 +138,27 @@ def scoped_events(connection, scope_sql, params, limit):
     ).fetchall()
 
 
-# ── Bài tập ────────────────────────────────────────────────────────────────
+# ── Bài tập: giáo viên giao theo lớp, phụ huynh nộp bài bằng chữ, giáo viên nhận xét ──
+# Bảng homework_done giữ tên cũ nhưng nay là "bài nộp": answer_text, done_at (giờ nộp), teacher_feedback, reviewed_at.
 _HOMEWORK = (
-    "h.homework_id AS id, h.class_id, c.class_name, h.title, h.description, h.due_date, h.created_at, "
+    "h.homework_id AS id, h.class_id, c.class_name, h.title, h.description, h.resource_url, h.due_date, h.created_at, "
     "(SELECT COUNT(*) FROM class_students cs WHERE cs.class_id = h.class_id) AS student_count, "
-    "COALESCE((SELECT json_agg(s.nickname ORDER BY s.nickname) FROM homework_done d "
+    "COALESCE((SELECT json_agg(json_build_object("
+    "            'student_id', s.student_id, 'nickname', s.nickname, 'answer', COALESCE(d.answer_text, ''), "
+    "            'submitted_at', d.done_at, 'feedback', d.teacher_feedback, 'reviewed_at', d.reviewed_at"
+    "          ) ORDER BY s.nickname) FROM homework_done d "
     "          JOIN students s ON s.student_id = d.student_id "
     "          JOIN class_students cs ON cs.student_id = d.student_id AND cs.class_id = h.class_id "
-    "          WHERE d.homework_id = h.homework_id), '[]'::json) AS done_students "
+    "          WHERE d.homework_id = h.homework_id), '[]'::json) AS submissions "
     "FROM homework h JOIN classes c ON c.class_id = h.class_id"
 )
+_ORDER = " ORDER BY h.due_date NULLS LAST, h.homework_id DESC"
 
 
-def insert_homework(connection, class_id, title, description, due_date):
+def insert_homework(connection, class_id, title, description, resource_url, due_date):
     return connection.execute(
-        "INSERT INTO homework (class_id, title, description, due_date) VALUES (%s, %s, %s, %s) RETURNING homework_id",
-        (class_id, title, description, due_date),
+        "INSERT INTO homework (class_id, title, description, resource_url, due_date) VALUES (%s, %s, %s, %s, %s) "
+        "RETURNING homework_id", (class_id, title, description, resource_url, due_date),
     ).fetchone()["homework_id"]
 
 
@@ -163,18 +168,15 @@ def get_homework(connection, homework_id):
 
 
 def homework_of_class(connection, class_id):
-    return connection.execute(f"SELECT {_HOMEWORK} WHERE h.class_id = %s ORDER BY h.due_date NULLS LAST, h.homework_id DESC",
-                              (class_id,)).fetchall()
+    return connection.execute(f"SELECT {_HOMEWORK} WHERE h.class_id = %s{_ORDER}", (class_id,)).fetchall()
 
 
 def homework_of_teacher(connection, teacher_id):
-    return connection.execute(
-        f"SELECT {_HOMEWORK} WHERE c.teacher_account_id = %s ORDER BY h.due_date NULLS LAST, h.homework_id DESC",
-        (teacher_id,)).fetchall()
+    return connection.execute(f"SELECT {_HOMEWORK} WHERE c.teacher_account_id = %s{_ORDER}", (teacher_id,)).fetchall()
 
 
 def all_homework(connection):
-    return connection.execute(f"SELECT {_HOMEWORK} ORDER BY h.due_date NULLS LAST, h.homework_id DESC").fetchall()
+    return connection.execute(f"SELECT {_HOMEWORK}{_ORDER}").fetchall()
 
 
 def delete_homework(connection, homework_id):
@@ -182,10 +184,11 @@ def delete_homework(connection, homework_id):
 
 
 def homework_of_student(connection, student_id):
-    """Bài tập của mọi lớp bé đang học, kèm cờ bé đã làm xong."""
+    """Bài tập của mọi lớp bé đang học, kèm bài nộp (nếu có) và nhận xét của giáo viên. Bài chưa nộp lên đầu."""
     return connection.execute(
-        "SELECT h.homework_id AS id, h.class_id, c.class_name, h.title, h.description, h.due_date, h.created_at, "
-        "d.done_at FROM homework h JOIN classes c ON c.class_id = h.class_id "
+        "SELECT h.homework_id AS id, h.class_id, c.class_name, h.title, h.description, h.resource_url, h.due_date, "
+        "h.created_at, d.answer_text AS answer, d.done_at AS submitted_at, d.teacher_feedback AS feedback, d.reviewed_at "
+        "FROM homework h JOIN classes c ON c.class_id = h.class_id "
         "JOIN class_students cs ON cs.class_id = h.class_id AND cs.student_id = %s "
         "LEFT JOIN homework_done d ON d.homework_id = h.homework_id AND d.student_id = %s "
         "ORDER BY (d.done_at IS NOT NULL), h.due_date NULLS LAST, h.homework_id DESC",
@@ -200,13 +203,31 @@ def student_has_homework(connection, student_id, homework_id):
     ).fetchone() is not None
 
 
-def set_homework_done(connection, homework_id, student_id, done):
-    if done:
-        connection.execute("INSERT INTO homework_done (homework_id, student_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
-                           (homework_id, student_id))
-    else:
-        connection.execute("DELETE FROM homework_done WHERE homework_id = %s AND student_id = %s",
-                           (homework_id, student_id))
+def get_submission(connection, homework_id, student_id):
+    return connection.execute(
+        "SELECT answer_text AS answer, done_at AS submitted_at, teacher_feedback AS feedback, reviewed_at "
+        "FROM homework_done WHERE homework_id = %s AND student_id = %s", (homework_id, student_id),
+    ).fetchone()
+
+
+def save_submission(connection, homework_id, student_id, answer):
+    """Nộp mới hoặc nộp lại (chỉ khi giáo viên chưa nhận xét — service kiểm tra)."""
+    connection.execute(
+        "INSERT INTO homework_done (homework_id, student_id, answer_text) VALUES (%s, %s, %s) "
+        "ON CONFLICT (homework_id, student_id) DO UPDATE SET answer_text = EXCLUDED.answer_text, done_at = now()",
+        (homework_id, student_id, answer),
+    )
+
+
+def delete_submission(connection, homework_id, student_id):
+    connection.execute("DELETE FROM homework_done WHERE homework_id = %s AND student_id = %s", (homework_id, student_id))
+
+
+def set_feedback(connection, homework_id, student_id, feedback):
+    connection.execute(
+        "UPDATE homework_done SET teacher_feedback = %s, reviewed_at = now() WHERE homework_id = %s AND student_id = %s",
+        (feedback, homework_id, student_id),
+    )
 
 
 # ── Thống kê cảnh báo của một bé ───────────────────────────────────────────

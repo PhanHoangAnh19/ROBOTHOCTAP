@@ -33,7 +33,7 @@ onMounted(load)
         <h1 class="text-2xl font-bold tracking-tight">Bài tập</h1>
         <p class="mt-1 text-sm text-slate-500">
           {{ isAdmin ? 'Bài tập giáo viên đã giao ở mọi lớp (chỉ xem).' : 'Bài tập đã giao ở các lớp của bạn.' }}
-          Phụ huynh đánh dấu khi con làm xong.
+          Phụ huynh nộp bài làm của con bằng chữ; xem và nhận xét ở "Lớp của tôi".
           <RouterLink v-if="!isAdmin" to="/lop-hoc" class="text-brand-600 underline">Giao bài mới ở "Lớp của tôi"</RouterLink>
         </p>
       </div>
@@ -52,10 +52,11 @@ onMounted(load)
           </p>
         </div>
         <span
-          :class="h.student_count && h.done_students.length >= h.student_count ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'"
+          :class="h.student_count && h.submissions.length >= h.student_count ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'"
           class="rounded-md px-2 py-0.5 text-xs font-semibold tabular-nums"
         >
-          {{ h.done_students.length }}/{{ h.student_count }} bé đã xong
+          {{ h.submissions.length }}/{{ h.student_count }} bé đã nộp
+          <template v-if="h.submissions.length"> · {{ h.submissions.filter((x) => x.feedback).length }} đã nhận xét</template>
         </span>
       </li>
       <li v-if="!items.length" class="px-5 py-10 text-center text-sm text-slate-400">{{ loading ? 'Đang tải...' : 'Chưa giao bài tập nào.' }}</li>

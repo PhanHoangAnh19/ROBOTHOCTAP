@@ -133,3 +133,9 @@ CREATE TABLE IF NOT EXISTS homework_done (
     done_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (homework_id, student_id)
 );
+-- Nộp bài bằng CHỮ (brief: dashboard không nhận ảnh, không lưu ảnh): phụ huynh gõ bài làm của con,
+-- giáo viên nhận xét. Giáo viên có thể kèm link tài liệu cho đề bài.
+ALTER TABLE homework ADD COLUMN IF NOT EXISTS resource_url TEXT;
+ALTER TABLE homework_done ADD COLUMN IF NOT EXISTS answer_text TEXT;
+ALTER TABLE homework_done ADD COLUMN IF NOT EXISTS teacher_feedback TEXT;
+ALTER TABLE homework_done ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ;

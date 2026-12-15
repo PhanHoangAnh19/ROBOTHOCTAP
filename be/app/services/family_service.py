@@ -174,13 +174,13 @@ def student_events(connection, session, student_id=None, limit=50):
     return {"summary": summary, "events": rows}
 
 
-# ── Bài tập ────────────────────────────────────────────────────────────────
-_HOMEWORK_FIELDS = ("id", "class_id", "class_name", "title", "description", "due_date", "created_at")
+# ── Bài tập: giáo viên giao, phụ huynh nộp bài bằng chữ, giáo viên nhận xét ──
+_HOMEWORK_FIELDS = ("id", "class_id", "class_name", "title", "description", "resource_url", "due_date", "created_at")
 
 
 def _public_homework(row):
     data = {k: row[k] for k in _HOMEWORK_FIELDS}
-    data.update(student_count=row["student_count"], done_students=row["done_students"])
+    data.update(student_count=row["student_count"], submissions=row["submissions"])
     return data
 
 
@@ -197,30 +197,64 @@ def class_homework(connection, session, class_id):
 
 def create_homework(connection, session, class_id, data):
     _own_class(connection, session, class_id, manage=True)
-    homework_id = repo.insert_homework(connection, class_id, data["title"].strip(),
-                                       data["description"].strip(), data["due_date"])
+    homework_id = repo.insert_homework(connection, class_id, data["title"].strip(), data["description"].strip(),
+                                       data["resource_url"], data["due_date"])
     return _public_homework(repo.get_homework(connection, homework_id))
 
 
-def delete_homework(connection, session, homework_id):
+def _own_homework(connection, session, homework_id):
     row = repo.get_homework(connection, homework_id)
     if not row or row["teacher_id"] != session["account_id"]:
         raise BusinessError("not_found", _NOT_FOUND)
+    return row
+
+
+def delete_homework(connection, session, homework_id):
+    _own_homework(connection, session, homework_id)
     repo.delete_homework(connection, homework_id)
     return {"status": "ok"}
 
 
+def review_submission(connection, session, homework_id, student_id, feedback):
+    _own_homework(connection, session, homework_id)
+    if not repo.get_submission(connection, homework_id, student_id):
+        raise BusinessError("not_found", "Bé chưa nộp bài này")
+    repo.set_feedback(connection, homework_id, student_id, feedback.strip())
+    return _public_homework(repo.get_homework(connection, homework_id))
+
+
+def _student_item(row):
+    data = {k: row[k] for k in _HOMEWORK_FIELDS}
+    submitted = row["submitted_at"] is not None
+    data.update(answer=row["answer"] or "", submitted_at=row["submitted_at"], feedback=row["feedback"],
+                reviewed_at=row["reviewed_at"],
+                status="reviewed" if row["reviewed_at"] else "submitted" if submitted else "todo")
+    return data
+
+
 def student_homework(connection, session, student_id):
     _own_student(connection, session, student_id)
-    return [{**{k: r[k] for k in _HOMEWORK_FIELDS}, "done": r["done_at"] is not None, "done_at": r["done_at"]}
-            for r in repo.homework_of_student(connection, student_id)]
+    return [_student_item(r) for r in repo.homework_of_student(connection, student_id)]
 
 
-def mark_homework(connection, session, student_id, homework_id, done):
+def _own_child_homework(connection, session, student_id, homework_id):
     _own_student(connection, session, student_id)
     if not repo.student_has_homework(connection, student_id, homework_id):
         raise BusinessError("not_found", _NOT_FOUND)
-    repo.set_homework_done(connection, homework_id, student_id, done)
+    current = repo.get_submission(connection, homework_id, student_id)
+    if current and current["reviewed_at"]:
+        raise BusinessError("conflict", "Giáo viên đã nhận xét bài này, không sửa bài nộp được nữa")
+
+
+def submit_homework(connection, session, student_id, homework_id, answer):
+    _own_child_homework(connection, session, student_id, homework_id)
+    repo.save_submission(connection, homework_id, student_id, answer.strip())
+    return {"status": "ok"}
+
+
+def withdraw_homework(connection, session, student_id, homework_id):
+    _own_child_homework(connection, session, student_id, homework_id)
+    repo.delete_submission(connection, homework_id, student_id)
     return {"status": "ok"}
 
 

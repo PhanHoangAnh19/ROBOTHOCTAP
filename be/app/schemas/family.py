@@ -1,6 +1,6 @@
 # Tầng schema: hồ sơ con chỉ có biệt danh + lớp (không tên thật, không ảnh), lớp học và mã ghép.
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -33,11 +33,18 @@ class ClassPayload(FamilySchema):
 class HomeworkPayload(FamilySchema):
     title: str = Field(min_length=1, max_length=80, pattern=r"\S")
     description: Annotated[TextNoImage, Field(max_length=1000)] = ""
+    # Link tài liệu (vd Google Drive, trang sách giáo khoa điện tử) thay cho ảnh đề bài.
+    resource_url: Annotated[str, Field(max_length=300, pattern=r"^https?://\S+$")] | None = None
     due_date: date | None = None
 
 
-class DonePayload(FamilySchema):
-    done: bool
+class SubmitPayload(FamilySchema):
+    """Bài làm của con, gõ bằng chữ (không nhận ảnh)."""
+    answer: Annotated[TextNoImage, Field(min_length=1, max_length=2000, pattern=r"\S")]
+
+
+class FeedbackPayload(FamilySchema):
+    feedback: Annotated[TextNoImage, Field(min_length=1, max_length=500, pattern=r"\S")]
 
 
 class ClassRef(BaseModel):
@@ -95,16 +102,26 @@ class StatusResponse(BaseModel):
     status: str
 
 
+class Submission(BaseModel):
+    student_id: int
+    nickname: str
+    answer: str
+    submitted_at: datetime
+    feedback: str | None
+    reviewed_at: datetime | None
+
+
 class HomeworkResponse(BaseModel):
     id: int
     class_id: int
     class_name: str
     title: str
     description: str
+    resource_url: str | None
     due_date: date | None
     created_at: datetime
     student_count: int
-    done_students: list[str]
+    submissions: list[Submission]
 
 
 class StudentHomework(BaseModel):
@@ -113,10 +130,14 @@ class StudentHomework(BaseModel):
     class_name: str
     title: str
     description: str
+    resource_url: str | None
     due_date: date | None
     created_at: datetime
-    done: bool
-    done_at: datetime | None
+    status: Literal["todo", "submitted", "reviewed"]
+    answer: str
+    submitted_at: datetime | None
+    feedback: str | None
+    reviewed_at: datetime | None
 
 
 class DayStats(BaseModel):
