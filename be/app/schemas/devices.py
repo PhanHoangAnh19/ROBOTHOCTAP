@@ -14,6 +14,8 @@ class DevicePayload(BaseModel):
 class DeviceResponse(DevicePayload):
     id: int
     created_at: datetime
+    pair_code: str | None = None
+    student_nickname: str | None = None  # bé đang dùng robot này (nếu đã ghép)
 
 
 class DeviceTokenResponse(BaseModel):

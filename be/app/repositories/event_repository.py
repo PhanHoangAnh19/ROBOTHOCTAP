@@ -1,9 +1,11 @@
 # Tầng repository: ghi sự kiện văn bản và đọc lịch sử, kiểm tra kết nối DB.
-def insert(connection, event_type, category_name, detail, duration=0):
+def insert(connection, event_type, category_name, detail, duration=0, robot_id=None):
+    """robot_id (từ token robot) -> sự kiện gắn với bé đang được ghép với robot đó, nếu có."""
     return connection.execute(
-        "INSERT INTO learning_events (occurred_at, event_kind, category_label, event_detail, duration_minutes) "
-        "VALUES (clock_timestamp(), %s, %s, %s, %s) RETURNING event_id",
-        (event_type, category_name, detail, duration),
+        "INSERT INTO learning_events (occurred_at, event_kind, category_label, event_detail, duration_minutes, "
+        "robot_id, student_id) VALUES (clock_timestamp(), %s, %s, %s, %s, %s, "
+        "(SELECT student_id FROM students WHERE robot_id = %s)) RETURNING event_id",
+        (event_type, category_name, detail, duration, robot_id, robot_id),
     ).fetchone()["event_id"]
 
 

@@ -1,20 +1,19 @@
 <script setup lang="ts">
+// Bảng học sinh (số liệu thật 7 ngày): robot, số lần nhắc tư thế / tập trung, hỏi AI, bài tập đã nộp.
 import { computed, ref } from 'vue'
 import { AlertTriangle, ChevronRight, Users } from 'lucide-vue-next'
-import { currentFocus, needsAttention, type Student } from '@/data/mock'
+import { needsAttention, warningCount, type OverviewStudent } from '@/api/family'
 import StudentAvatar from './StudentAvatar.vue'
-import FocusBar from './FocusBar.vue'
-import MoodBadge from './MoodBadge.vue'
 
-const props = defineProps<{ students: Student[] }>()
+const props = defineProps<{ students: OverviewStudent[]; loading?: boolean; emptyText?: string }>()
 
 const sortBy = ref<'attention' | 'name'>('attention')
 
 const sorted = computed(() =>
   [...props.students].sort((a, b) =>
     sortBy.value === 'name'
-      ? a.name.localeCompare(b.name, 'vi')
-      : Number(needsAttention(b)) - Number(needsAttention(a)) || currentFocus(a) - currentFocus(b),
+      ? a.nickname.localeCompare(b.nickname, 'vi')
+      : Number(needsAttention(b)) - Number(needsAttention(a)) || warningCount(b) - warningCount(a),
   ),
 )
 </script>
@@ -38,39 +37,47 @@ const sorted = computed(() =>
     </div>
 
     <div class="overflow-x-auto">
-      <table class="w-full min-w-[640px] text-left">
+      <table class="w-full min-w-[680px] text-left">
         <thead>
           <tr class="border-y border-slate-100 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             <th class="px-5 py-2.5">Học sinh</th>
-            <th class="px-3 py-2.5">Tập trung</th>
+            <th class="px-3 py-2.5 text-right">Nhắc tư thế</th>
+            <th class="px-3 py-2.5 text-right">Mất tập trung</th>
+            <th class="px-3 py-2.5 text-right">Hỏi AI</th>
             <th class="px-3 py-2.5">Bài tập</th>
-            <th class="px-3 py-2.5">Tâm trạng</th>
             <th class="px-5 py-2.5" />
           </tr>
         </thead>
         <tbody>
-          <tr v-for="s in sorted" :key="s.id" class="border-b border-slate-100 last:border-0 hover:bg-slate-50/60">
+          <tr v-for="s in sorted" :key="s.id" :data-student-row="s.nickname" class="border-b border-slate-100 last:border-0 hover:bg-slate-50/60">
             <td class="px-5 py-3">
               <div class="flex items-center gap-3">
-                <StudentAvatar :name="s.name" />
+                <StudentAvatar :name="s.nickname" />
                 <div>
-                  <p class="font-medium">{{ s.name }}</p>
-                  <p class="text-xs text-slate-400">{{ s.note ? `“${s.note}”` : s.className }}</p>
+                  <p class="flex items-center gap-1.5 font-medium">
+                    {{ s.nickname }}
+                    <AlertTriangle v-if="needsAttention(s)" class="size-3.5 text-rose-500" aria-label="Cần chú ý" />
+                  </p>
+                  <p class="text-xs text-slate-400">
+                    Lớp {{ s.grade }}{{ s.classes.length ? ' · ' + s.classes.map((c) => c.name).join(', ') : '' }} ·
+                    {{ s.robot ? 'có robot' : 'chưa ghép robot' }}
+                  </p>
                 </div>
               </div>
             </td>
-            <td class="px-3 py-3"><FocusBar :value="currentFocus(s)" /></td>
+            <td class="px-3 py-3 text-right text-sm tabular-nums">{{ s.neck + s.shoulder + s.distance }}</td>
+            <td class="px-3 py-3 text-right text-sm tabular-nums">{{ s.attention }}</td>
+            <td class="px-3 py-3 text-right text-sm tabular-nums">{{ s.ai }}</td>
             <td class="px-3 py-3 text-sm">
               <span
-                v-if="s.homeworkTotal"
-                :class="s.homeworkDone < s.homeworkTotal ? 'bg-rose-50 text-rose-600' : 'bg-emerald-50 text-emerald-700'"
-                class="rounded-md px-2 py-0.5 text-xs font-semibold"
+                v-if="s.homework_total"
+                :class="s.homework_submitted < s.homework_total ? 'bg-rose-50 text-rose-600' : 'bg-emerald-50 text-emerald-700'"
+                class="rounded-md px-2 py-0.5 text-xs font-semibold tabular-nums"
               >
-                {{ s.homeworkDone }}/{{ s.homeworkTotal }}
+                {{ s.homework_submitted }}/{{ s.homework_total }} đã nộp
               </span>
               <span v-else class="text-slate-300">—</span>
             </td>
-            <td class="px-3 py-3"><MoodBadge :mood="s.mood" /></td>
             <td class="px-5 py-3 text-right">
               <RouterLink :to="`/hoc-sinh/${s.id}`" class="inline-flex items-center gap-0.5 text-sm font-medium text-slate-600 hover:text-brand-600">
                 Xem <ChevronRight class="size-4" />
@@ -78,10 +85,13 @@ const sorted = computed(() =>
             </td>
           </tr>
           <tr v-if="!sorted.length">
-            <td colspan="5" class="px-5 py-10 text-center text-sm text-slate-400">Không tìm thấy học sinh phù hợp.</td>
+            <td colspan="6" class="px-5 py-10 text-center text-sm text-slate-400">
+              {{ loading ? 'Đang tải...' : emptyText || 'Chưa có học sinh nào.' }}
+            </td>
           </tr>
         </tbody>
       </table>
     </div>
+    <p class="border-t border-slate-100 px-5 py-2 text-xs text-slate-400">Số liệu 7 ngày gần nhất. Biểu tượng cảnh báo: từ 10 lần nhắc hoặc còn bài chưa nộp.</p>
   </section>
 </template>

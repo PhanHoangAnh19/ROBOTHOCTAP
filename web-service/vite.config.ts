@@ -17,6 +17,7 @@ export default defineConfig({
       '/sensor-event': API,
       '/ask-ai': API,
       '/llm-logs': API,
+      '/api': API, // /api/v1/... (đăng nhập, /auth/me, API có phân quyền)
     },
   },
 })

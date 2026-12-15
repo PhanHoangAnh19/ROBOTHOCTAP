@@ -1,12 +1,12 @@
 # Tầng route: CRUD provider và kiểm tra kết nối, chỉ dành cho quản trị viên.
 from fastapi import APIRouter, Depends
 
-from app.api.dependencies import Connection, Page, get_current_admin
+from app.api.dependencies import Connection, Page, require_roles
 from app.common.response import response
 from app.schemas.providers import ProviderPayload, ProviderResponse
 from app.services import provider_service
 
-router = APIRouter(prefix="/providers", tags=["providers"], dependencies=[Depends(get_current_admin)])
+router = APIRouter(prefix="/providers", tags=["providers"], dependencies=[Depends(require_roles("admin"))])
 
 
 @router.get("", response_model=list[ProviderResponse])
