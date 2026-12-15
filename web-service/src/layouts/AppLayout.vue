@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { BookOpen, Bot, ClipboardList, GraduationCap, Heart, LayoutDashboard, LogOut, Menu, ShieldCheck, Users, X } from 'lucide-vue-next'
+import { Bell, BookOpen, Bot, ClipboardList, GraduationCap, Heart, LayoutDashboard, LogOut, Menu, ShieldCheck, Users, X } from 'lucide-vue-next'
 import { ROLE_LABEL, type Role } from '@/api/auth'
 import { auth, canAccess, logout } from '@/stores/auth'
 import { ui } from '@/stores/ui'
+import { announcements, refreshUnread } from '@/stores/announcements'
 import { useRobotEvents } from '@/stores/robot'
 import LessonDialog from '@/components/LessonDialog.vue'
 
@@ -19,7 +20,7 @@ const PARENT: readonly Role[] = ['phu_huynh']
 const TEACHER: readonly Role[] = ['giao_vien']
 const isStaff = computed(() => canAccess(STAFF))
 
-// Mục menu theo vai trò (khớp meta.roles trong router.ts): phụ huynh chỉ thấy "Con của tôi".
+// Mục menu theo vai trò (khớp meta.roles trong router.ts): phụ huynh thấy "Con của tôi" và "Thông báo".
 const nav = computed(() =>
   [
     { to: '/con-cua-toi', label: 'Con của tôi', icon: Heart, roles: PARENT },
@@ -30,6 +31,7 @@ const nav = computed(() =>
     { to: '/bai-tap', label: 'Bài tập', icon: ClipboardList, roles: STAFF },
     { to: '/ai-chi-phi', label: 'AI & Chi phí', icon: Bot, roles: STAFF },
     { to: '/quan-tri', label: 'Quản trị', icon: ShieldCheck, roles: ADMIN },
+    { to: '/thong-bao', label: 'Thông báo', icon: Bell, roles: undefined },
   ].filter((item) => canAccess(item.roles)),
 )
 
@@ -42,8 +44,19 @@ function isActive(to: string) {
   return to === '/' ? route.path === '/' : route.path.startsWith(to)
 }
 
-// Đóng menu điện thoại khi chuyển trang
-watch(() => route.fullPath, () => (ui.sidebarOpen = false))
+// Đóng menu điện thoại khi chuyển trang; cập nhật số thông báo chưa đọc
+watch(() => route.fullPath, () => {
+  ui.sidebarOpen = false
+  refreshUnread()
+})
+
+// Hỏi số thông báo chưa đọc mỗi phút (thông báo mới của cô giáo / nhà trường)
+let timer: ReturnType<typeof setInterval> | undefined
+onMounted(() => {
+  refreshUnread()
+  timer = setInterval(refreshUnread, 60_000)
+})
+onUnmounted(() => clearInterval(timer))
 </script>
 
 <template>
@@ -51,8 +64,10 @@ watch(() => route.fullPath, () => (ui.sidebarOpen = false))
     <!-- Thanh trên cùng cho điện thoại -->
     <header class="sticky top-0 z-30 flex items-center justify-between bg-sidebar px-4 py-3 text-white lg:hidden">
       <span class="font-semibold">Trợ lý học tập</span>
-      <button class="rounded-lg p-1.5 hover:bg-sidebar-hover" aria-label="Mở menu" @click="ui.sidebarOpen = true">
+      <button class="relative rounded-lg p-1.5 hover:bg-sidebar-hover" aria-label="Mở menu" @click="ui.sidebarOpen = true">
         <Menu class="size-5" />
+        <!-- Chấm đỏ: có thông báo chưa đọc (điện thoại không thấy menu bên) -->
+        <span v-if="announcements.unread" class="absolute right-0.5 top-0.5 size-2.5 rounded-full bg-rose-500 ring-2 ring-sidebar" />
       </button>
     </header>
 
@@ -80,6 +95,9 @@ watch(() => route.fullPath, () => (ui.sidebarOpen = false))
         >
           <component :is="item.icon" class="size-4" />
           <span class="flex-1">{{ item.label }}</span>
+          <span v-if="item.to === '/thong-bao' && announcements.unread" data-part="unread"
+            class="rounded-full bg-rose-500 px-1.5 text-[11px] font-semibold leading-5 text-white tabular-nums"
+            :aria-label="`${announcements.unread} thông báo chưa đọc`">{{ announcements.unread > 99 ? '99+' : announcements.unread }}</span>
         </RouterLink>
       </nav>
 

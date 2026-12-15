@@ -35,6 +35,7 @@ const router = createRouter({
     { path: '/bai-hoc', name: 'lessons', component: () => import('@/views/LessonsView.vue'), meta: { roles: STAFF } },
     { path: '/bai-tap', name: 'homework', component: () => import('@/views/HomeworkView.vue'), meta: { roles: STAFF } },
     { path: '/ai-chi-phi', name: 'ai-cost', component: () => import('@/views/AiLogView.vue'), meta: { roles: STAFF } },
+    { path: '/thong-bao', name: 'announcements', component: () => import('@/views/AnnouncementsView.vue') },
     { path: '/quan-tri', name: 'admin', component: () => import('@/views/AdminView.vue'), meta: { roles: ['admin'] } },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],

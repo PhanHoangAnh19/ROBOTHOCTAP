@@ -139,3 +139,55 @@ ALTER TABLE homework ADD COLUMN IF NOT EXISTS resource_url TEXT;
 ALTER TABLE homework_done ADD COLUMN IF NOT EXISTS answer_text TEXT;
 ALTER TABLE homework_done ADD COLUMN IF NOT EXISTS teacher_feedback TEXT;
 ALTER TABLE homework_done ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMPTZ;
+-- Thông báo (chỉ chữ, không ảnh): giáo viên gửi cho một lớp của mình -> phụ huynh các bé trong lớp nhận;
+-- admin gửi cho tất cả / riêng giáo viên / riêng phụ huynh / một lớp bất kỳ;
+-- phụ huynh gửi đơn xin nghỉ học / tin nhắn cho giáo viên của lớp con đang học (audience 'giao_vien_lop'),
+-- giáo viên trả lời ngay trên tin đó. Ghi nhận ai đã đọc để hiện số "chưa đọc".
+CREATE TABLE IF NOT EXISTS announcements (
+    announcement_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    author_account_id BIGINT NOT NULL CONSTRAINT fk_announcements_author
+        REFERENCES admin_accounts(account_id) ON DELETE CASCADE,
+    audience TEXT NOT NULL CONSTRAINT chk_announcements_audience
+        CHECK (audience IN ('lop', 'tat_ca', 'giao_vien', 'phu_huynh', 'giao_vien_lop')),
+    class_id BIGINT CONSTRAINT fk_announcements_class REFERENCES classes(class_id) ON DELETE CASCADE,
+    student_id BIGINT CONSTRAINT fk_announcements_student REFERENCES students(student_id) ON DELETE CASCADE,
+    category TEXT NOT NULL CONSTRAINT chk_announcements_category
+        CHECK (category IN ('nghi_hoc', 'day_bu', 'hoc_online', 'bai_tap', 'khac', 'xin_nghi')),
+    title TEXT NOT NULL CONSTRAINT chk_announcements_title CHECK (char_length(title) BETWEEN 1 AND 120),
+    body TEXT NOT NULL DEFAULT '' CONSTRAINT chk_announcements_body CHECK (char_length(body) <= 2000),
+    absent_date DATE,
+    reply_text TEXT CONSTRAINT chk_announcements_reply CHECK (char_length(reply_text) <= 1000),
+    replied_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_announcements_class CHECK ((audience IN ('lop', 'giao_vien_lop')) = (class_id IS NOT NULL)),
+    CONSTRAINT chk_announcements_student CHECK ((audience = 'giao_vien_lop') = (student_id IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_announcements_class ON announcements (class_id) WHERE class_id IS NOT NULL;
+-- Nâng cấp bảng đã tạo trước khi có tin nhắn phụ huynh -> giáo viên (giữ nguyên thông báo cũ).
+ALTER TABLE announcements ADD COLUMN IF NOT EXISTS student_id BIGINT
+    CONSTRAINT fk_announcements_student REFERENCES students(student_id) ON DELETE CASCADE;
+ALTER TABLE announcements ADD COLUMN IF NOT EXISTS absent_date DATE;
+ALTER TABLE announcements ADD COLUMN IF NOT EXISTS reply_text TEXT;
+ALTER TABLE announcements ADD COLUMN IF NOT EXISTS replied_at TIMESTAMPTZ;
+ALTER TABLE announcements DROP CONSTRAINT IF EXISTS chk_announcements_audience;
+ALTER TABLE announcements ADD CONSTRAINT chk_announcements_audience
+    CHECK (audience IN ('lop', 'tat_ca', 'giao_vien', 'phu_huynh', 'giao_vien_lop'));
+ALTER TABLE announcements DROP CONSTRAINT IF EXISTS chk_announcements_category;
+ALTER TABLE announcements ADD CONSTRAINT chk_announcements_category
+    CHECK (category IN ('nghi_hoc', 'day_bu', 'hoc_online', 'bai_tap', 'khac', 'xin_nghi'));
+ALTER TABLE announcements DROP CONSTRAINT IF EXISTS chk_announcements_class;
+ALTER TABLE announcements ADD CONSTRAINT chk_announcements_class
+    CHECK ((audience IN ('lop', 'giao_vien_lop')) = (class_id IS NOT NULL));
+ALTER TABLE announcements DROP CONSTRAINT IF EXISTS chk_announcements_student;
+ALTER TABLE announcements ADD CONSTRAINT chk_announcements_student
+    CHECK ((audience = 'giao_vien_lop') = (student_id IS NOT NULL));
+ALTER TABLE announcements DROP CONSTRAINT IF EXISTS chk_announcements_reply;
+ALTER TABLE announcements ADD CONSTRAINT chk_announcements_reply CHECK (char_length(reply_text) <= 1000);
+CREATE TABLE IF NOT EXISTS announcement_reads (
+    announcement_id BIGINT NOT NULL CONSTRAINT fk_announcement_reads_announcement
+        REFERENCES announcements(announcement_id) ON DELETE CASCADE,
+    account_id BIGINT NOT NULL CONSTRAINT fk_announcement_reads_account
+        REFERENCES admin_accounts(account_id) ON DELETE CASCADE,
+    read_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (announcement_id, account_id)
+);
