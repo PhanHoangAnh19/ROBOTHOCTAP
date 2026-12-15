@@ -14,6 +14,7 @@ Cấu hình (biến môi trường hoặc file ai/.env — đã nằm trong .git
 import base64
 import os
 import time
+from collections import deque
 
 import requests
 
@@ -23,6 +24,13 @@ GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:ge
 OFFLINE_ANSWER = "[Chế độ Offline] Robot chưa kết nối được AI, con thử lại sau nhé."
 ERROR_ANSWER = "[Lỗi kết nối] Robot chưa nhận được câu trả lời, con chụp lại sau một chút nhé."
 MAX_RETRIES = 1
+PAGE_INSTRUCTION = (
+    "Đọc ảnh của lượt hiện tại trước khi trả lời. Nêu ngắn gọn phần đề bài thực sự "
+    "đọc được, rồi gợi ý bước đầu. Dùng các lượt trước để hiểu câu hỏi nối tiếp, "
+    "nhưng đừng lấy đề cũ thay cho chữ trên ảnh mới. Nếu chữ không đọc được, "
+    "nói rõ phần nào chưa đọc được và nhờ đưa trang gần hơn hoặc chụp lại. "
+    "Không đoán chữ hoặc số bị mờ."
+)
 
 
 def _load_dotenv(path: str = os.path.join(AI_DIR, ".env")) -> None:
@@ -56,6 +64,7 @@ class PageTutorClient:
     """Hỏi LLM về một trang vở đã được Privacy Gate cho qua."""
 
     def __init__(self, system_prompt: str, model: str | None = None, timeout: float | None = None):
+        self.history = deque(maxlen=10)
         _load_dotenv()
         self.system_prompt = system_prompt
         self.api_key = os.environ.get("GEMINI_API_KEY", "")
@@ -79,12 +88,12 @@ class PageTutorClient:
             return result
 
         payload = {
-            "systemInstruction": {"parts": [{"text": self.system_prompt}]},
-            "contents": [{"role": "user", "parts": [
+            "systemInstruction": {"parts": [{"text": f"{self.system_prompt}\n\n{PAGE_INSTRUCTION}"}]},
+            "contents": [*self.history, {"role": "user", "parts": [
                 {"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(image_jpeg).decode("ascii")}},
                 {"text": question},
             ]}],
-            "generationConfig": {"maxOutputTokens": 400, "temperature": 0.4},
+            "generationConfig": {"maxOutputTokens": 1024, "temperature": 0.4},
         }
         url = GEMINI_URL.format(model=self.model)
         headers = {"x-goog-api-key": self.api_key, "Content-Type": "application/json"}
@@ -106,6 +115,10 @@ class PageTutorClient:
                                if isinstance(p, dict) and "text" in p and not p.get("thought")).strip()
                 if not text:
                     raise KeyError("empty")
+                self.history.extend((
+                    {"role": "user", "parts": [{"text": question}]},
+                    {"role": "model", "parts": [{"text": text}]},
+                ))
                 result.update(status="ok", answer=text,
                               llm_latency_ms=round((time.perf_counter() - started) * 1000), **_usage(body))
                 if not result["image_tokens"]:

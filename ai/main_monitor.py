@@ -633,7 +633,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             continue
         capture = None
         if result and result["is_safe"] and result.get("sanitized_image") is not None:
-            optimized = optimize_for_llm(result["sanitized_image"])
+            optimized = optimize_for_llm(result["sanitized_image"], max_width=1280, jpeg_quality=92)
             llm_state.update(busy=True, status="")
             threading.Thread(
                 target=_ask_llm_in_background,
