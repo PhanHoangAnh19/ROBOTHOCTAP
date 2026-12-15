@@ -191,3 +191,13 @@ class OverviewResponse(BaseModel):
     students: list[OverviewStudent]
     daily: list[OverviewDay]
     top_questions: list[TopQuestion]
+
+
+class StudentQuestion(BaseModel):
+    asked_at: datetime
+    # robot: chụp trang vở / giọng nói (robot tự gọi AI); hoi_dap: hỏi bằng chữ qua backend
+    source: Literal["robot", "hoi_dap"]
+    mode: str
+    question: str
+    answer: str
+    status: str

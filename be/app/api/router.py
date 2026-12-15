@@ -1,7 +1,7 @@
 # Tầng API: gộp router phiên bản mới và giữ riêng các URL tương thích cũ.
 from fastapi import APIRouter, Depends
 
-from app.api.dependencies import get_current_admin, get_current_device
+from app.api.dependencies import get_current_admin
 from app.api.routes import (
     accounts, announcements, auth, devices, invites, events, family, health, llm_logs, prompts, providers, settings, stats,
 )
@@ -30,5 +30,5 @@ router.include_router(invites.router)
 router.include_router(events.device_router)
 router.include_router(stats.legacy_router, dependencies=[Depends(get_current_admin)])
 router.include_router(stats.router, dependencies=[Depends(get_current_admin)])
-router.include_router(llm_logs.router, dependencies=[Depends(get_current_device)])
+router.include_router(llm_logs.device_router)
 router.include_router(llm_logs.history_router, dependencies=[Depends(get_current_admin)])

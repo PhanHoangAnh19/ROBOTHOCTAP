@@ -8,7 +8,8 @@ from app.schemas.guards import TextNoImage
 
 Category = Literal["nghi_hoc", "day_bu", "hoc_online", "bai_tap", "khac", "xin_nghi"]
 # giao_vien_lop: phụ huynh gửi cho giáo viên của lớp con đang học
-Audience = Literal["lop", "tat_ca", "giao_vien", "phu_huynh", "giao_vien_lop"]
+# rieng: giáo viên / admin gửi riêng cho phụ huynh một bé
+Audience = Literal["lop", "tat_ca", "giao_vien", "phu_huynh", "giao_vien_lop", "rieng"]
 
 
 class AnnouncementPayload(BaseModel):

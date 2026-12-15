@@ -203,3 +203,18 @@ CREATE TABLE IF NOT EXISTS teacher_invites (
     used_by BIGINT CONSTRAINT fk_teacher_invites_user REFERENCES admin_accounts(account_id) ON DELETE SET NULL,
     used_at TIMESTAMPTZ
 );
+-- Ngày tạo tài khoản: tài khoản tạo SAU một thông báo thì không nhận thông báo cũ đó.
+-- Tài khoản có từ trước khi thêm cột để trống (NULL) = vẫn thấy mọi thông báo như trước.
+ALTER TABLE admin_accounts ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ;
+ALTER TABLE admin_accounts ALTER COLUMN created_at SET DEFAULT CURRENT_TIMESTAMP;
+-- Thông báo riêng cho phụ huynh một bé (audience 'rieng', giáo viên tìm theo tên bé).
+ALTER TABLE announcements DROP CONSTRAINT IF EXISTS chk_announcements_audience;
+ALTER TABLE announcements ADD CONSTRAINT chk_announcements_audience
+    CHECK (audience IN ('lop', 'tat_ca', 'giao_vien', 'phu_huynh', 'giao_vien_lop', 'rieng'));
+ALTER TABLE announcements DROP CONSTRAINT IF EXISTS chk_announcements_student;
+ALTER TABLE announcements ADD CONSTRAINT chk_announcements_student
+    CHECK ((audience IN ('giao_vien_lop', 'rieng')) = (student_id IS NOT NULL));
+-- Câu hỏi bé hỏi robot (chụp trang vở / sau này hỏi bằng giọng nói) gắn với robot và bé để phụ huynh xem lại.
+ALTER TABLE llm_call_logs ADD COLUMN IF NOT EXISTS robot_id BIGINT;
+ALTER TABLE llm_call_logs ADD COLUMN IF NOT EXISTS student_id BIGINT;
+CREATE INDEX IF NOT EXISTS idx_llm_call_logs_student ON llm_call_logs (student_id, llm_log_id) WHERE student_id IS NOT NULL;
