@@ -8,7 +8,7 @@ from app.common.response import response
 from app.schemas.family import (
     ClassPayload, ClassResponse, FeedbackPayload, HomeworkPayload, HomeworkResponse, JoinPayload, PairPayload,
     StatusResponse, StudentEventsResponse, StudentHomework, StudentPayload, StudentResponse, StudentStatsResponse,
-    SubmitPayload,
+    SubmitPayload, OverviewResponse,
 )
 from app.services import family_service as service
 
@@ -144,3 +144,10 @@ def delete_homework(homework_id: int, connection: Connection, session: Teacher):
 def student_events(connection: Connection, session: Anyone,
                    student_id: int | None = None, limit: int = Query(50, ge=1, le=200)):
     return response(service.student_events(connection, session, student_id, limit))
+
+
+# ── Tổng quan lớp (số liệu thật cho dashboard giáo viên) ───────────────────
+@events_router.get("/overview", response_model=OverviewResponse)
+def class_overview(connection: Connection, session: Staff,
+                   class_id: int | None = None, days: int = Query(7, ge=1, le=31)):
+    return response(service.overview(connection, session, class_id, days))

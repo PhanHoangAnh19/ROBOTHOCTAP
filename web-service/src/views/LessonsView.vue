@@ -40,7 +40,7 @@ const fmt = (d: string) => d.split('-').reverse().join('/')
             <span class="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-medium text-brand-700">{{ l.subject }}</span>
             <h2 class="mt-2 font-semibold">{{ l.summary }}</h2>
             <p class="mt-0.5 text-xs text-slate-500">
-              {{ fmt(l.date) }} · {{ l.sendTo === 'class' ? 'Lớp 5A' : 'Tất cả học sinh' }} · {{ l.received }} em đã nhận
+              {{ fmt(l.date) }} · {{ l.sendTo === 'class' ? `Lớp ${l.className ?? ''}` : 'Tất cả học sinh' }}
             </p>
           </div>
           <button class="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-500" title="Xoá bài" @click="remove(l.id)">

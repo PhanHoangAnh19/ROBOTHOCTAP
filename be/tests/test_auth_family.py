@@ -205,3 +205,38 @@ def test_student_warning_stats_only_for_own_child(client, db, admin):
     assert client.get(f"/api/v1/students/{child['id']}/stats", headers=other_parent).status_code == 404
     assert client.get(f"/api/v1/students/{child['id']}/stats", headers=teacher).status_code == 404  # chưa vào lớp của GV
     assert client.get(f"/api/v1/students/{child['id']}/stats?days=60", headers=parent).status_code == 422
+
+
+def test_class_overview_uses_real_data_in_scope(client, db, admin):
+    admin_h, _ = admin
+    teacher, other_teacher = login_as(client, db, "giao_vien"), login_as(client, db, "giao_vien")
+    parent = login_as(client, db, "phu_huynh")
+    klass = client.post("/api/v1/classes", headers=teacher, json={"name": "5A"}).json()
+    other = client.post("/api/v1/classes", headers=other_teacher, json={"name": "5B"}).json()
+    child = client.post("/api/v1/students", headers=parent, json={"nickname": "Cốm", "grade": 5}).json()
+    client.post(f"/api/v1/students/{child['id']}/classes", headers=parent, json={"join_code": klass["join_code"]})
+    robot, robot_h = make_robot(client, admin_h)
+    code = client.get(f"/api/v1/devices/{robot['id']}", headers=admin_h).json()["pair_code"]
+    client.post(f"/api/v1/students/{child['id']}/robot", headers=parent, json={"pair_code": code})
+    for kind in ("TU_THE_CO", "MAT_TAP_TRUNG", "MAT_TAP_TRUNG"):
+        client.post("/api/v1/sensor-event", headers=robot_h, json={"event_type": kind, "detail": "x"})
+    db.execute("INSERT INTO learning_events (occurred_at, event_kind, category_label, event_detail, duration_minutes, "
+               "robot_id, student_id) VALUES (now(), 'GIAI_TOAN', 'Giải Toán', 'Hỏi: 2 + 3 bằng mấy? ➔ Đáp: Con đếm thử nhé', 5, %s, %s)",
+               (robot["id"], child["id"]))
+    hw = client.post(f"/api/v1/classes/{klass['id']}/homework", headers=teacher, json={"title": "Bài 1"}).json()
+    client.post(f"/api/v1/classes/{klass['id']}/homework", headers=teacher, json={"title": "Bài 2"})
+    client.put(f"/api/v1/students/{child['id']}/homework/{hw['id']}", headers=parent, json={"answer": "5"})
+
+    data = client.get("/api/v1/overview", headers=teacher).json()
+    [row] = data["students"]
+    assert (row["nickname"], row["neck"], row["attention"], row["ai"], row["study_minutes"]) == ("Cốm", 1, 2, 1, 5)
+    assert (row["homework_submitted"], row["homework_total"]) == (1, 2) and row["robot"]["id"] == robot["id"]
+    assert len(data["daily"]) == 7 and data["daily"][-1]["attention"] == 2 and data["daily"][-1]["posture"] == 1
+    assert data["top_questions"] == [{"text": "2 + 3 bằng mấy?", "count": 1}]
+    assert client.get(f"/api/v1/overview?class_id={klass['id']}", headers=teacher).json()["students"][0]["id"] == child["id"]
+
+    # Giáo viên khác: không thấy bé, không mở được lớp không phải của mình; phụ huynh không vào được
+    assert client.get("/api/v1/overview", headers=other_teacher).json() == {"students": [], "daily": [], "top_questions": []}
+    assert client.get(f"/api/v1/overview?class_id={klass['id']}", headers=other_teacher).status_code == 404
+    assert client.get(f"/api/v1/overview?class_id={other['id']}", headers=other_teacher).json()["students"] == []
+    assert client.get("/api/v1/overview", headers=parent).status_code == 403

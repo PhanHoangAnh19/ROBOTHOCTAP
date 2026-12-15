@@ -4,7 +4,7 @@ import { DEFAULT_PRICING, fetchLlmLogs, type LlmLog, type LlmSource, type Pricin
 
 const state = reactive({
   logs: [] as LlmLog[],
-  source: 'mock' as LlmSource,
+  source: 'offline' as LlmSource,
   loaded: false,
 })
 

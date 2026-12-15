@@ -156,3 +156,37 @@ export function isOverdue(due: string | null, done = false): boolean {
   const local = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
   return due < local
 }
+
+// ── Tổng quan lớp cho giáo viên (số liệu thật từ robot, lớp, bài tập) ──────
+export interface OverviewStudent extends Student, StatCounts {
+  study_minutes: number
+  homework_total: number
+  homework_submitted: number
+  last_event_at: string | null
+}
+
+export interface OverviewDay {
+  day: string
+  posture: number
+  attention: number
+  ai: number
+  study_minutes: number
+}
+
+export interface ClassOverview {
+  students: OverviewStudent[]
+  daily: OverviewDay[]
+  /** count = số bé đã hỏi câu đó */
+  top_questions: { text: string; count: number }[]
+}
+
+export const classOverview = (classId?: number | null, days = 7) =>
+  request<ClassOverview>('GET', `/api/v1/overview?days=${days}${classId ? `&class_id=${classId}` : ''}`)
+
+/** Tổng số lần robot nhắc (tư thế + tập trung) */
+export const warningCount = (s: StatCounts) => s.neck + s.shoulder + s.distance + s.attention
+
+/** Ngưỡng "cần quan tâm": từ 10 lần nhắc trong 7 ngày, hoặc còn bài chưa nộp */
+export const WARNING_THRESHOLD = 10
+export const needsAttention = (s: OverviewStudent) =>
+  warningCount(s) >= WARNING_THRESHOLD || s.homework_submitted < s.homework_total

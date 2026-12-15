@@ -248,3 +248,56 @@ def student_stats(connection, student_id, days, timezone_name):
         {"tz": timezone_name, "days": days, "sid": student_id},
     ).fetchall()
     return rows
+
+
+# ── Tổng quan lớp (thay dữ liệu mẫu trên dashboard giáo viên) ───────────────
+def overview_students(connection, student_ids, class_ids, days, timezone_name):
+    """Mỗi bé: số lần nhắc theo loại, hỏi AI, phút học, bài tập đã nộp / tổng — trong `days` ngày gần nhất.
+    class_ids giới hạn bài tập tính vào (lớp đang xem); None = mọi lớp bé học."""
+    return connection.execute(
+        "WITH win AS (SELECT ((now() AT TIME ZONE %(tz)s)::date - (%(days)s - 1)) AS since), "
+        "ev AS (SELECT e.* FROM learning_events e, win "
+        "       WHERE e.student_id = ANY(%(ids)s) AND (e.occurred_at AT TIME ZONE %(tz)s)::date >= win.since), "
+        "hw AS (SELECT cs.student_id, h.homework_id FROM homework h "
+        "       JOIN class_students cs ON cs.class_id = h.class_id "
+        "       WHERE cs.student_id = ANY(%(ids)s) AND (%(cls)s::bigint[] IS NULL OR h.class_id = ANY(%(cls)s))) "
+        "SELECT s.student_id AS id, "
+        "  COUNT(ev.event_id) FILTER (WHERE ev.event_kind = 'TU_THE_CO') AS neck, "
+        "  COUNT(ev.event_id) FILTER (WHERE ev.event_kind = 'TU_THE_VAI') AS shoulder, "
+        "  COUNT(ev.event_id) FILTER (WHERE ev.event_kind = 'KHOANG_CACH_MAT') AS distance, "
+        "  COUNT(ev.event_id) FILTER (WHERE ev.event_kind = 'MAT_TAP_TRUNG') AS attention, "
+        "  COUNT(ev.event_id) FILTER (WHERE ev.event_kind IN ('GIAI_TOAN', 'DAY_HOC', 'THAC_MAC')) AS ai, "
+        "  COALESCE(SUM(ev.duration_minutes), 0) AS study_minutes, "
+        "  MAX(ev.occurred_at) AS last_event_at, "
+        "  (SELECT COUNT(*) FROM hw WHERE hw.student_id = s.student_id) AS homework_total, "
+        "  (SELECT COUNT(*) FROM hw JOIN homework_done d ON d.homework_id = hw.homework_id "
+        "     AND d.student_id = hw.student_id WHERE hw.student_id = s.student_id) AS homework_submitted "
+        "FROM students s LEFT JOIN ev ON ev.student_id = s.student_id "
+        "WHERE s.student_id = ANY(%(ids)s) GROUP BY s.student_id",
+        {"tz": timezone_name, "days": days, "ids": student_ids, "cls": class_ids},
+    ).fetchall()
+
+
+def overview_daily(connection, student_ids, days, timezone_name):
+    return connection.execute(
+        "WITH d AS (SELECT generate_series((now() AT TIME ZONE %(tz)s)::date - (%(days)s - 1), "
+        "                                   (now() AT TIME ZONE %(tz)s)::date, interval '1 day')::date AS day) "
+        "SELECT d.day, "
+        "  COUNT(e.event_id) FILTER (WHERE e.event_kind IN ('TU_THE_CO', 'TU_THE_VAI', 'KHOANG_CACH_MAT')) AS posture, "
+        "  COUNT(e.event_id) FILTER (WHERE e.event_kind = 'MAT_TAP_TRUNG') AS attention, "
+        "  COUNT(e.event_id) FILTER (WHERE e.event_kind IN ('GIAI_TOAN', 'DAY_HOC', 'THAC_MAC')) AS ai, "
+        "  COALESCE(SUM(e.duration_minutes), 0) AS study_minutes "
+        "FROM d LEFT JOIN learning_events e ON e.student_id = ANY(%(ids)s) "
+        "  AND (e.occurred_at AT TIME ZONE %(tz)s)::date = d.day "
+        "GROUP BY d.day ORDER BY d.day",
+        {"tz": timezone_name, "days": days, "ids": student_ids},
+    ).fetchall()
+
+
+def overview_ai_details(connection, student_ids, days, timezone_name):
+    return connection.execute(
+        "SELECT e.event_detail AS detail, e.student_id FROM learning_events e "
+        "WHERE e.student_id = ANY(%(ids)s) AND e.event_kind IN ('GIAI_TOAN', 'DAY_HOC', 'THAC_MAC') "
+        "AND (e.occurred_at AT TIME ZONE %(tz)s)::date >= (now() AT TIME ZONE %(tz)s)::date - (%(days)s - 1)",
+        {"tz": timezone_name, "days": days, "ids": student_ids},
+    ).fetchall()

@@ -160,3 +160,34 @@ class StatTotals(BaseModel):
 class StudentStatsResponse(BaseModel):
     days: list[DayStats]
     totals: StatTotals
+
+
+class OverviewStudent(StudentResponse):
+    neck: int
+    shoulder: int
+    distance: int
+    attention: int
+    ai: int
+    study_minutes: int
+    homework_total: int
+    homework_submitted: int
+    last_event_at: datetime | None
+
+
+class OverviewDay(BaseModel):
+    day: date
+    posture: int
+    attention: int
+    ai: int
+    study_minutes: int
+
+
+class TopQuestion(BaseModel):
+    text: str
+    count: int
+
+
+class OverviewResponse(BaseModel):
+    students: list[OverviewStudent]
+    daily: list[OverviewDay]
+    top_questions: list[TopQuestion]

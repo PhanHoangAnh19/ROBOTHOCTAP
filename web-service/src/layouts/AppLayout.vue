@@ -2,7 +2,6 @@
 import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { BookOpen, Bot, ClipboardList, GraduationCap, Heart, LayoutDashboard, LogOut, Menu, ShieldCheck, Users, X } from 'lucide-vue-next'
-import { STUDENTS, needsAttention } from '@/data/mock'
 import { ROLE_LABEL, type Role } from '@/api/auth'
 import { auth, canAccess, logout } from '@/stores/auth'
 import { ui } from '@/stores/ui'
@@ -13,7 +12,6 @@ const route = useRoute()
 const router = useRouter()
 const { state } = useRobotEvents()
 
-const attentionCount = computed(() => STUDENTS.filter(needsAttention).length)
 
 const STAFF: readonly Role[] = ['admin', 'giao_vien']
 const ADMIN: readonly Role[] = ['admin']
@@ -27,7 +25,7 @@ const nav = computed(() =>
     { to: '/con-cua-toi', label: 'Con của tôi', icon: Heart, roles: PARENT },
     { to: '/', label: 'Tổng quan lớp', icon: LayoutDashboard, roles: TEACHER },
     { to: '/lop-hoc', label: auth.role === 'admin' ? 'Lớp học' : 'Lớp của tôi', icon: GraduationCap, roles: STAFF },
-    { to: '/hoc-sinh', label: 'Học sinh', icon: Users, badge: attentionCount.value, roles: STAFF },
+    { to: '/hoc-sinh', label: 'Học sinh', icon: Users, roles: STAFF },
     { to: '/bai-hoc', label: 'Nội dung bài học', icon: BookOpen, roles: STAFF },
     { to: '/bai-tap', label: 'Bài tập', icon: ClipboardList, roles: STAFF },
     { to: '/ai-chi-phi', label: 'AI & Chi phí', icon: Bot, roles: STAFF },
@@ -82,29 +80,8 @@ watch(() => route.fullPath, () => (ui.sidebarOpen = false))
         >
           <component :is="item.icon" class="size-4" />
           <span class="flex-1">{{ item.label }}</span>
-          <span v-if="item.badge" class="grid size-5 place-items-center rounded-full bg-rose-500 text-[11px] font-semibold text-white">
-            {{ item.badge }}
-          </span>
         </RouterLink>
       </nav>
-
-      <p v-if="isStaff" class="mt-6 px-6 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Của tôi</p>
-      <div v-if="isStaff" class="mt-2 space-y-0.5 px-3 text-sm">
-        <button
-          :class="ui.classFilter === 'all' ? 'bg-sidebar-hover text-white' : 'hover:bg-sidebar-hover'"
-          class="flex w-full items-center justify-between rounded-lg px-3 py-2"
-          @click="ui.classFilter = 'all'"
-        >
-          <span>Tất cả</span><span class="text-xs text-slate-500">{{ STUDENTS.length }}</span>
-        </button>
-        <button
-          :class="ui.classFilter === '5A' ? 'bg-sidebar-hover text-white' : 'hover:bg-sidebar-hover'"
-          class="flex w-full items-center justify-between rounded-lg px-3 py-2"
-          @click="ui.classFilter = '5A'"
-        >
-          <span>Lớp 5A</span><span class="text-xs text-slate-500">{{ STUDENTS.length }} em</span>
-        </button>
-      </div>
 
       <!-- Trạng thái kết nối backend -->
       <div class="mt-auto border-t border-white/10 px-5 py-4 text-xs">
@@ -112,7 +89,6 @@ watch(() => route.fullPath, () => (ui.sidebarOpen = false))
           <span :class="state.online ? 'bg-emerald-400' : 'bg-slate-500'" class="size-2 rounded-full" />
           <span>{{ state.online ? 'Đã kết nối backend' : 'Chưa kết nối backend' }}</span>
         </div>
-        <p v-if="isStaff && !state.online && state.loaded" class="mt-1 text-slate-500">Đang hiển thị dữ liệu mẫu</p>
       </div>
 
       <!-- Người đang đăng nhập + đăng xuất -->

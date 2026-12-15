@@ -1,6 +1,7 @@
 # Tầng service: phụ huynh quản lý hồ sơ con, ghép robot, cho con vào lớp bằng mã lớp; giáo viên quản lý lớp.
 # Quy tắc riêng tư: phụ huynh chỉ thấy con mình, giáo viên chỉ thấy bé trong lớp mình; không thuộc quyền -> 404
 # (không tiết lộ bé / lớp đó có tồn tại hay không). Admin chỉ XEM lớp / bài tập, không tạo / sửa / xóa.
+import re
 import secrets
 
 from app.common.exceptions import BusinessError
@@ -275,3 +276,40 @@ def student_stats(connection, session, student_id, days=7):
     keys = ("neck", "shoulder", "distance", "attention", "ai")
     totals = {k: sum(r[k] for r in rows) for k in keys}
     return {"days": [{"day": r["day"], **{k: r[k] for k in keys}} for r in rows], "totals": totals}
+
+
+# ── Tổng quan lớp cho giáo viên (số liệu thật, thay dữ liệu mẫu) ───────────
+_QA = re.compile(r"^Hỏi:\s*(.*?)\s*➔\s*Đáp:", re.S)
+
+
+def overview(connection, session, class_id=None, days=7):
+    """Giáo viên: bé trong các lớp của mình (hoặc 1 lớp của mình); admin: mọi bé (hoặc 1 lớp)."""
+    if class_id is not None:
+        _own_class(connection, session, class_id)
+        rows = repo.students_of_class(connection, class_id)
+        class_ids = [class_id]
+    else:
+        rows = (repo.all_students(connection) if session["role"] == "admin"
+                else repo.students_of_teacher(connection, session["account_id"]))
+        class_ids = None
+    ids = [r["id"] for r in rows]
+    tz = get_settings().timezone
+    counts = {c["id"]: c for c in repo.overview_students(connection, ids, class_ids, days, tz)} if ids else {}
+    students = []
+    for r in rows:
+        c = counts.get(r["id"], {})
+        students.append({
+            **_public_student(r, session["role"]),
+            **{k: c.get(k, 0) for k in ("neck", "shoulder", "distance", "attention", "ai", "study_minutes",
+                                        "homework_total", "homework_submitted")},
+            "last_event_at": c.get("last_event_at"),
+        })
+    daily = repo.overview_daily(connection, ids, days, tz) if ids else []
+    asked = {}
+    for row in (repo.overview_ai_details(connection, ids, days, tz) if ids else []):
+        match = _QA.match(row["detail"])
+        question = (match.group(1) if match else row["detail"]).strip()[:200]
+        if question:
+            asked.setdefault(question, set()).add(row["student_id"])
+    top = sorted(({"text": q, "count": len(who)} for q, who in asked.items()), key=lambda x: (-x["count"], x["text"]))
+    return {"students": students, "daily": daily, "top_questions": top[:5]}
