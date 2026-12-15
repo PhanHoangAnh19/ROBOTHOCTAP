@@ -63,10 +63,12 @@ const tip = (d: (typeof days.value)[number]) =>
       </div>
       <table class="sr-only">
         <caption>Số lần nhắc nhở theo ngày</caption>
-        <tr><th>Ngày</th><th>Gập cổ</th><th>Lệch vai</th><th>Cúi sát bàn</th><th>Mất tập trung</th></tr>
-        <tr v-for="d in days" :key="d.day">
-          <td>{{ shortDate(d.day) }}</td><td>{{ d.neck }}</td><td>{{ d.shoulder }}</td><td>{{ d.distance }}</td><td>{{ d.attention }}</td>
-        </tr>
+        <thead><tr><th>Ngày</th><th>Gập cổ</th><th>Lệch vai</th><th>Cúi sát bàn</th><th>Mất tập trung</th></tr></thead>
+        <tbody>
+          <tr v-for="d in days" :key="d.day">
+            <td>{{ shortDate(d.day) }}</td><td>{{ d.neck }}</td><td>{{ d.shoulder }}</td><td>{{ d.distance }}</td><td>{{ d.attention }}</td>
+          </tr>
+        </tbody>
       </table>
     </figure>
     <p v-if="!hasRobot && !totalWarnings" class="mt-2 text-xs text-slate-400">Ghép robot để bắt đầu ghi nhận thống kê của con.</p>

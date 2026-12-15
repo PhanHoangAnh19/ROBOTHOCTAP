@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// Trang giáo viên: tạo lớp, gửi mã lớp cho phụ huynh, xem các bé đã vào lớp và hoạt động gần đây của lớp.
+// Trang giáo viên: tạo lớp, gửi mã lớp cho phụ huynh, xem các bé đã vào lớp.
 // Giáo viên chỉ thấy lớp của mình; admin xem được mọi lớp nhưng KHÔNG tạo / sửa / xóa (backend trả 403).
 // Giáo viên giao bài tập cho cả lớp (chữ + link tài liệu, không ảnh), xem bài phụ huynh nộp và viết nhận xét.
 import { computed, onMounted, reactive, ref } from 'vue'
@@ -8,8 +8,8 @@ import { auth } from '@/stores/auth'
 import { AdminApiError } from '@/api/admin'
 import {
   classHomework, classStudents, createClass, createHomework, deleteClass, deleteHomework, isOverdue, leaveClass,
-  listClasses, renewClassCode, reviewSubmission, shortDate, shortDateTime, studentEvents,
-  type Homework, type SchoolClass, type Student, type StudentEvent, type Submission,
+  listClasses, renewClassCode, reviewSubmission, shortDate, shortDateTime,
+  type Homework, type SchoolClass, type Student, type Submission,
 } from '@/api/family'
 
 type Notice = { kind: 'ok' | 'error'; text: string } | null
@@ -17,7 +17,6 @@ type Notice = { kind: 'ok' | 'error'; text: string } | null
 const classes = ref<SchoolClass[]>([])
 const selectedId = ref<number | null>(null)
 const students = ref<Student[]>([])
-const events = ref<StudentEvent[]>([])
 const loading = ref(true)
 const busy = ref(false)
 const notice = ref<Notice>(null)
@@ -30,10 +29,6 @@ const feedbackDraft = reactive<Record<string, string>>({})
 const readOnly = computed(() => auth.role === 'admin')
 
 const selected = computed(() => classes.value.find((c) => c.id === selectedId.value) ?? null)
-const classEvents = computed(() => {
-  const ids = new Set(students.value.map((s) => s.id))
-  return events.value.filter((e) => ids.has(e.student_id)).slice(0, 15)
-})
 
 const errorText = (err: unknown) => (err instanceof AdminApiError ? err.message : 'Có lỗi xảy ra, thử lại sau')
 
@@ -43,11 +38,8 @@ async function loadClass() {
     homework.value = []
     return
   }
-  const [list, ev, hw] = await Promise.all([
-    classStudents(selectedId.value), studentEvents(undefined, 100), classHomework(selectedId.value),
-  ])
+  const [list, hw] = await Promise.all([classStudents(selectedId.value), classHomework(selectedId.value)])
   students.value = list
-  events.value = ev.events
   homework.value = hw
 }
 
@@ -292,19 +284,6 @@ onMounted(load)
             </li>
           </ul>
           <p v-else class="mt-2 text-sm text-slate-400">Chưa giao bài tập nào.</p>
-        </div>
-
-        <div>
-          <h3 class="text-sm font-medium">Hoạt động gần đây của lớp</h3>
-          <ul v-if="classEvents.length" class="mt-2 divide-y divide-slate-100 text-sm">
-            <li v-for="e in classEvents" :key="e.id" class="flex flex-wrap gap-x-3 py-1.5">
-              <span class="shrink-0 text-xs text-slate-400">{{ e.timestamp }}</span>
-              <span class="font-medium">{{ e.student_nickname }}</span>
-              <span>{{ e.category_name }}</span>
-              <span class="min-w-0 break-words text-slate-500">{{ e.detail }}</span>
-            </li>
-          </ul>
-          <p v-else class="mt-2 text-sm text-slate-400">Chưa có hoạt động nào từ robot của các bé.</p>
         </div>
       </section>
     </div>

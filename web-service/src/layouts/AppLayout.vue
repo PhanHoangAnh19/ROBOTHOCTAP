@@ -61,7 +61,7 @@ watch(() => route.fullPath, () => (ui.sidebarOpen = false))
 
     <aside
       :class="ui.sidebarOpen ? 'translate-x-0' : '-translate-x-full'"
-      class="fixed inset-y-0 left-0 z-50 flex w-60 flex-col bg-sidebar text-slate-300 transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0"
+      class="fixed inset-y-0 left-0 z-50 flex w-60 flex-col bg-sidebar text-slate-300 transition-transform lg:translate-x-0"
     >
       <div class="flex items-center justify-between px-5 py-5">
         <span class="text-base font-semibold text-white">Trợ lý học tập</span>
@@ -106,7 +106,8 @@ watch(() => route.fullPath, () => (ui.sidebarOpen = false))
       </div>
     </aside>
 
-    <main class="min-w-0 flex-1">
+    <!-- Thanh bên cố định theo màn hình (fixed) nên luôn cao hết khung nhìn khi cuộn; chừa lề trái bằng bề rộng thanh bên -->
+    <main class="min-w-0 flex-1 lg:ml-60">
       <slot />
     </main>
 
