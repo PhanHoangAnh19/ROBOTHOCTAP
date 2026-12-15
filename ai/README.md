@@ -86,3 +86,24 @@ Kiểm thử không cần khóa/mạng (giả lập Gemini và backend): `python
 ```bash
 python3 ai/prompts/llm_socratic.py
 ```
+
+### Tuần 6 — Chụp lại và lời nhắc tiếng Việt
+
+- Bấm `c` để chụp trang vở. Ảnh mờ, tối, chói hoặc bị cổng riêng tư chặn sẽ không gửi Gemini. Robot chờ khung trang mới ổn định để chụp lại tối đa ba lần. Dùng `--capture-retries 0` nếu muốn chỉ chụp một lần. Khi hết lượt hoặc chờ trang quá lâu, robot báo “Chưa đọc được” và gửi mã lý do dạng chữ tới backend.
+- Lời nhắc offline dùng `espeak-ng` của hệ điều hành. Trên Debian/Raspberry Pi OS, cài bằng `sudo apt install espeak-ng`. Âm thanh chạy tuần tự ở luồng nền. Nếu thiếu engine hoặc dùng `--no-tts`, lời nhắc trên console vẫn hoạt động.
+- Bản demo kiểm tra câu hỏi văn bản từ `--question` khi bấm `c`. Luồng này chưa có nhận dạng giọng nói theo thời gian thực. Khi câu hỏi có dấu hiệu cần người lớn hỗ trợ theo bộ nhận diện của nhóm, robot phát lời nhắc hỗ trợ và gửi cờ `ESCALATION` với mô tả chung. Câu gốc và ảnh của yêu cầu đó không đi vào luồng Gemini hoặc log LLM.
+
+Có thể xuất các biến môi trường trước khi chạy để hiệu chỉnh tại chỗ:
+
+| Biến | Mặc định | Ý nghĩa |
+| --- | ---: | --- |
+| `AI_MIN_BLUR_SCORE` | 60 | Điểm Laplacian tối thiểu (đo trên ảnh đã chuẩn hoá rộng 640) |
+| `AI_MIN_LUMINANCE` | 45 | Độ sáng trung bình tối thiểu (0–255) |
+| `AI_MAX_CLIPPED_FRACTION` | 0.06 | Tổng tỷ lệ pixel có mức xám ≥250 trên trang đã cắt |
+| `AI_MAX_GLARE_BLOB_FRACTION` | 0.03 | Tỷ lệ diện tích của vùng cháy sáng liền nhau lớn nhất trên trang đã cắt |
+| `AI_POSE_MIN_VISIBILITY` | 0.50 | Độ tin cậy tối thiểu của mũi, hai vai và ít nhất một tai |
+| `AI_POSE_MAX_NECK_ANGLE` | 25 | Ngưỡng gập cổ, độ |
+| `AI_POSE_MAX_SHOULDER_ANGLE` | 10 | Ngưỡng lệch vai, độ |
+| `AI_ATTENTION_MIN_EAR` | 0.20 | Ngưỡng EAR để bắt đầu trạng thái nhắm mắt; ngưỡng mở lại cao hơn 0,05 (tối đa 1) |
+
+Nếu thiếu `espeak-ng`, monitor thử dùng `espeak`. Khi thử nhắm mắt, nhìn thẳng và để mắt không bị tay che. Mất mốc dưới 0,8 giây giữ bộ đếm, nhưng chỉ kích hoạt cảnh báo buồn ngủ khi có lại mẫu mặt. Nếu camera không thấy mặt liên tục 10 giây, HUD nhắc nhìn về camera và không gửi cảnh báo buồn ngủ từ các khung mất mốc. Giữ các ngưỡng tư thế và EAR mặc định cho đến khi có phép đo Q4 sau chỉnh trên máy đích.

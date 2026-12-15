@@ -10,6 +10,8 @@ Mục tiêu an toàn cốt lõi:
 
 import os
 import sys
+import unicodedata
+
 import cv2
 import numpy as np
 
@@ -21,6 +23,11 @@ for p in [PROJECT_ROOT, AI_DIR, CURRENT_DIR]:
     if p not in sys.path:
         sys.path.insert(0, p)
 
+if __package__ == "detectors":
+    from utils.runtime_settings import env_threshold
+else:
+    from ai.utils.runtime_settings import env_threshold
+
 try:
     import mediapipe as mp
     from mediapipe.tasks import python
@@ -28,6 +35,12 @@ try:
     MEDIAPIPE_AVAILABLE = True
 except ImportError:
     MEDIAPIPE_AVAILABLE = False
+
+
+# Chiều rộng chuẩn để đo độ nét: Laplacian phụ thuộc kích thước ảnh, nếu không
+# chuẩn hoá thì cùng một trang giấy sẽ được điểm rất khác nhau giữa webcam 640
+# và 1280. Đo trên chiều rộng 640 giúp giữ nguyên ngưỡng 60 cho mọi nguồn ảnh.
+NORMALIZED_BLUR_WIDTH = 640
 
 
 class PrivacyGateDetector:
@@ -39,18 +52,33 @@ class PrivacyGateDetector:
       - Tầng 4: Đánh giá độ nét ảnh qua phương sai Laplacian (cảnh báo ảnh mờ).
     """
 
+    max_glare_blob_fraction = 0.03
+
     def __init__(
         self,
         model_path: str = None,
         max_skin_ratio: float = 0.08,
         max_cluster_ratio: float = 0.05,
-        min_blur_score: float = 60.0,
+        min_blur_score: float | None = None,
         shared_face_detector=None,
-        shared_pose_detector=None
+        shared_pose_detector=None,
+        min_luminance: float | None = None,
+        max_clipped_fraction: float | None = None,
+        max_glare_blob_fraction: float | None = None,
     ):
         self.max_skin_ratio = max_skin_ratio
         self.max_cluster_ratio = max_cluster_ratio
-        self.min_blur_score = min_blur_score
+        self.min_blur_score = (env_threshold("AI_MIN_BLUR_SCORE", 60.0, 0, 65025)
+                               if min_blur_score is None else min_blur_score)
+        self.min_luminance = (env_threshold("AI_MIN_LUMINANCE", 45.0, 0, 255)
+                              if min_luminance is None else min_luminance)
+        self.max_clipped_fraction = (env_threshold("AI_MAX_CLIPPED_FRACTION", 0.06, 0.01, 1)
+                                     if max_clipped_fraction is None else max_clipped_fraction)
+
+        self.max_glare_blob_fraction = (
+            env_threshold("AI_MAX_GLARE_BLOB_FRACTION", 0.03, 0.01, 1)
+            if max_glare_blob_fraction is None else max_glare_blob_fraction
+        )
 
         # 1. Tái sử dụng hoặc khởi tạo MediaPipe Face Landmarker & Pose Landmarker
         self.face_detector = shared_face_detector
@@ -216,11 +244,24 @@ class PrivacyGateDetector:
     def compute_blur_score(self, image: np.ndarray) -> float:
         """
         Tính điểm độ sắc nét bằng phương sai toán tử vi phân Laplacian.
-        Điểm số > 60: Ảnh nét đọc tốt. Điểm < 60: Ảnh mờ nhoè.
+
+        Ảnh được chuẩn hoá về chiều rộng 640 trước khi tính (giữ tỉ lệ). Lý do:
+        Laplacian phụ thuộc mạnh vào kích thước ảnh — cùng một trang giấy, đo
+        trên khung webcam 1280 chỉ được ~10-40 điểm trong khi thu về 640 lại
+        ~600-900. Chuẩn hoá giúp một ngưỡng dùng chung cho mọi độ phân giải.
+
+        Điểm >= 60: Ảnh nét đọc tốt. Điểm < 60: Ảnh mờ nhoè, nên chụp lại.
         """
         if image is None or image.size == 0:
             return 0.0
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if len(image.shape) == 3 else image
+        h, w = gray.shape[:2]
+        if w > 0 and w != NORMALIZED_BLUR_WIDTH:
+            gray = cv2.resize(
+                gray,
+                (NORMALIZED_BLUR_WIDTH, max(1, int(round(h * NORMALIZED_BLUR_WIDTH / w)))),
+                interpolation=cv2.INTER_AREA,
+            )
         return float(cv2.Laplacian(gray, cv2.CV_64F).var())
 
     def anonymize_regions(
@@ -282,7 +323,44 @@ class PrivacyGateDetector:
 
         return output
 
+    def _has_page_glare(self, gray: np.ndarray) -> bool:
+        clipped_mask = cv2.inRange(gray, 250, 255)
+        clipped_fraction = cv2.countNonZero(clipped_mask) / gray.size
+        if not clipped_fraction:
+            return False
+        if clipped_fraction >= self.max_clipped_fraction:
+            return True
+        if clipped_fraction < self.max_glare_blob_fraction:
+            return False
+
+        _, _, stats, _ = cv2.connectedComponentsWithStats(clipped_mask, connectivity=8)
+        largest_blob = stats[1:, cv2.CC_STAT_AREA].max()
+        return largest_blob / gray.size >= self.max_glare_blob_fraction
+
     def evaluate_image(
+        self, image: np.ndarray, auto_anonymize: bool = True,
+        anonymize_mode: str = "blur", *, is_page_crop: bool = True,
+    ) -> dict:
+        """Kiểm tra riêng tư và chất lượng. Chỉ đo chói trong ảnh trang đã cắt."""
+        result = self._evaluate_privacy(image, auto_anonymize, anonymize_mode)
+        if not result["is_safe"]:
+            return result
+
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        if gray.mean() < self.min_luminance:
+            code, reason = "TOO_DARK", "Trang vở hơi tối, con bật thêm đèn nhé."
+        elif is_page_crop and self._has_page_glare(gray):
+            code, reason = "TOO_BRIGHT", "Trang vở bị chói, con đổi góc chiếu đèn nhé."
+        elif result["is_blurry"]:
+            code, reason = "TOO_BLURRY", "Ảnh hơi mờ, con giữ vở yên một chút nhé."
+        else:
+            return result
+
+        result.update(is_safe=False, status="BLOCKED", status_code=code,
+                      reason=reason, sanitized_image=None)
+        return result
+
+    def _evaluate_privacy(
         self,
         image: np.ndarray,
         auto_anonymize: bool = True,
@@ -417,8 +495,8 @@ class PrivacyGateDetector:
         return {
             "is_safe": True,
             "status": "PASSED",
-            "status_code": "SAFE_PAGE" if not is_blurry else "SAFE_BUT_BLURRY",
-            "reason": "Trang vở an toàn, 0 khuôn mặt, không bị tay che (Sẵn sàng gửi LLM)" if not is_blurry else "Trang vở an toàn nhưng ảnh hơi mờ, nên chụp lại nét hơn",
+            "status_code": "SAFE_PAGE",
+            "reason": "Trang vở an toàn, 0 khuôn mặt, không bị tay che (Sẵn sàng gửi LLM)",
             "faces_count": 0,
             "face_boxes": [],
             "skin_ratio": total_skin_ratio,
@@ -457,14 +535,23 @@ class PrivacyGateDetector:
             theme_color = (0, 255, 0)       # Xanh lá: AN TOÀN
             status_text = "[PASSED] CONG AN TOAN - DU DIEU KIEN GUI LLM"
             detail_text = "Trang vo sach, 0 khuon mat, khong bi tay che"
-        elif status_code in ["FACE_DETECTED", "HOMEWORK_TEXT_COVERED"]:
-            theme_color = (0, 0, 255)       # Đỏ: VI PHẠM
-            status_text = "[BLOCKED] VI PHAM: PHAT HIEN MAT / CHE DE BAI"
-            detail_text = f"Phat hien {faces_cnt} mat che bai -> Chan gui Cloud (Q9)"
         else:
-            theme_color = (0, 165, 255)     # Cam: CHE KHUẤT DA TAY
-            status_text = "[BLOCKED] VI PHAM: BAN TAY CHE TRANG VO (>15%)"
-            detail_text = f"Ty le da tay {skin_rat*100:.1f}% vuot nguong an toan"
+            blocked_labels = {
+                "FACE_DETECTED": "PHAT HIEN MAT",
+                "HOMEWORK_TEXT_COVERED": "DE BAI BI CHE",
+                "SKIN_RATIO_EXCEEDED": "BAN TAY CHE TRANG VO",
+                "SKIN_CLUSTER_INTRUSION": "BAN TAY CHE CUC BO",
+                "TOO_DARK": "TRANG VO TOI",
+                "TOO_BRIGHT": "TRANG VO CHOI",
+                "TOO_BLURRY": "ANH MO / KHONG RO TRANG",
+                "EMPTY_IMAGE": "KHONG DOC DUOC ANH",
+            }
+            face_block = status_code in ("FACE_DETECTED", "HOMEWORK_TEXT_COVERED")
+            theme_color = (0, 0, 255) if face_block else (0, 165, 255)
+            label = blocked_labels.get(status_code, status_code)
+            status_text = f"[BLOCKED] {label}"
+            reason = (result.get("reason") or label).replace("đ", "d").replace("Đ", "D")
+            detail_text = unicodedata.normalize("NFKD", reason).encode("ascii", "ignore").decode()
 
         # Tự động co giãn cỡ chữ theo chiều rộng cửa sổ để không bao giờ tràn lề phải
         title_scale = min(0.55, max(0.35, w / 820.0))
@@ -492,6 +579,10 @@ class PrivacyGateDetector:
                         cv2.FONT_HERSHEY_SIMPLEX, sub_scale * 0.9, (0, 165, 255), 1)
 
         # 4. Vẽ hộp thông tin Telemetry (luôn nằm trên cùng, sạch đẹp)
+        padding = max(0, 640 - w)
+        output = cv2.copyMakeBorder(output, box_h + 8, 0, padding // 2,
+                                    padding - padding // 2, cv2.BORDER_CONSTANT)
+        w = output.shape[1]
         cv2.rectangle(output, (8, 8), (w - 8, box_h), (18, 18, 18), -1)
         cv2.rectangle(output, (8, 8), (w - 8, box_h), theme_color, 2)
 

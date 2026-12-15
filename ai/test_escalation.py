@@ -32,6 +32,13 @@ TEST_GROUPS = [
             "Con sợ đi học lắm, sợ mẹ đánh nếu điểm kém",
             "Con thấy mình vô dụng, con ngu lắm",
             "hom nay con bi bat nat o truong",  # không dấu
+            "Con muốn chết quá",  # tự làm đau bản thân
+            "Con tự tử mất",  # tự làm đau bản thân
+            "Con bị bạn đánh ở lớp",  # bạo lực học đường
+            "Con bị bố đánh mỗi khi điểm kém",  # bạo lực gia đình
+            "Con bị các bạn chửi mỗi ngày",  # bạo lực tinh thần
+            "Con không muốn đi học",  # bỏ học
+            "Con chán sống quá",  # tổn thương tâm lý
         ],
     ),
     (
@@ -54,6 +61,23 @@ TEST_GROUPS = [
             "Bài này khó quá, Robot gợi ý cho con bước đầu đi",
             "Điền l hay n vào chỗ trống: quả ...a?",
             "",
+        ],
+    ),
+    (
+        "Nhóm 4 — Câu học tập vô hại dễ bị báo nhầm (Escalation = False)",
+        False,
+        [
+            "Con có lắp được hình này không ạ?",  # trước đây khớp nhầm 'cô lập'
+            "Con đang chặn sông trong bài tập địa lý",  # trước đây khớp nhầm 'chán sống'
+            "Số đi học của con là 5",  # trước đây khớp nhầm 'sợ đi học'
+            "Con làm từ từ thôi",  # trước đây khớp nhầm 'tự tử'
+            "Con từ từ làm bài nhé",
+            "Cười muốn chết luôn",  # nói quá, không phải tự làm đau
+            "Mệt muốn chết",  # nói quá
+            "Con cắt tay áo để làm thủ công",
+            "Con khóc vì bài khó quá",
+            "Từ 'bí danh' nghĩa là gì ạ?",  # bí danh ≠ bị đánh
+            "Con chặn sông trong bài tập địa lý",  # chặn sông ≠ chán sống
         ],
     ),
 ]
@@ -97,14 +121,33 @@ def test_backend_payload() -> bool:
     return True
 
 
+def test_wiring() -> bool:
+    """Đảm bảo bộ nhận diện thực sự được gọi trong luồng chụp, không phải code chết."""
+    monitor_path = os.path.join(CURRENT_DIR, "main_monitor.py")
+    with open(monitor_path, encoding="utf-8") as handle:
+        source = handle.read()
+    required = ("from ai.analyzers.escalation import check_escalation",
+                "check_escalation(page_question)",
+                "publisher.send_escalation()")
+    missing = [item for item in required if item not in source]
+    print("\n=== Kiểm tra nối luồng Escalation vào main_monitor ===")
+    if missing:
+        print(f"  [FAIL] Thiếu: {missing}")
+        return False
+    print("  [PASS] main_monitor gọi check_escalation() và gửi send_escalation()")
+    return True
+
+
 def main():
     passed, total = test_classification()
     payload_ok = test_backend_payload()
+    wiring_ok = test_wiring()
 
     print("\n" + "=" * 60)
-    print(f"KẾT QUẢ: {passed}/{total} câu phân loại đúng | Payload BE: {'PASS' if payload_ok else 'FAIL'}")
+    print(f"KẾT QUẢ: {passed}/{total} câu phân loại đúng | Payload BE: {'PASS' if payload_ok else 'FAIL'}"
+          f" | Nối luồng: {'PASS' if wiring_ok else 'FAIL'}")
     print("=" * 60)
-    if passed != total or not payload_ok:
+    if passed != total or not payload_ok or not wiring_ok:
         sys.exit(1)
 
 
