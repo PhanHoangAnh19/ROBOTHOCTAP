@@ -2,8 +2,9 @@
 import { nextTick, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Eye, EyeOff, LogIn } from 'lucide-vue-next'
-import { AuthError } from '@/api/auth'
-import { login } from '@/stores/auth'
+import { AuthError, login } from '@/api/auth'
+import { homeFor } from '@/router'
+import { auth } from '@/stores/auth'
 
 const route = useRoute()
 const router = useRouter()
@@ -17,8 +18,11 @@ const passwordInput = ref<HTMLInputElement | null>(null)
 
 function safeRedirect(): string {
   const target = route.query.redirect
-  // Chỉ quay về trang nội bộ (bắt đầu bằng "/" nhưng không phải "//"), tránh chuyển hướng ra ngoài.
-  return typeof target === 'string' && target.startsWith('/') && !target.startsWith('//') ? target : '/'
+  // Chỉ quay về trang nội bộ (bắt đầu bằng "/" nhưng không phải "//" hay "/\"), tránh chuyển hướng ra ngoài.
+  if (typeof target === 'string' && target.startsWith('/') && !target.startsWith('//') && !target.startsWith('/\\')) {
+    return target
+  }
+  return homeFor(auth.role)
 }
 
 async function submit() {
@@ -34,7 +38,7 @@ async function submit() {
     password.value = ''
     await router.replace(safeRedirect())
   } catch (err) {
-    error.value = err instanceof AuthError ? err.message : 'Không kết nối được máy chủ. Kiểm tra backend đã bật chưa.'
+    error.value = err instanceof AuthError ? err.message : 'Không kết nối được máy chủ'
   } finally {
     loading.value = false
   }

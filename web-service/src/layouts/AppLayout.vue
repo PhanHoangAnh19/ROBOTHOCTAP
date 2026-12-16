@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Bell, BookOpen, Bot, ClipboardList, GraduationCap, Heart, LayoutDashboard, LogOut, Menu, ShieldCheck, Users, X } from 'lucide-vue-next'
-import { ROLE_LABEL, type Role } from '@/api/auth'
-import { auth, canAccess, logout } from '@/stores/auth'
+import { logout, ROLE_LABEL, type Role } from '@/api/auth'
+import { auth, canAccess } from '@/stores/auth'
 import { ui } from '@/stores/ui'
 import { announcements, refreshUnread } from '@/stores/announcements'
 import { useRobotEvents } from '@/stores/robot'
@@ -18,7 +18,6 @@ const STAFF: readonly Role[] = ['admin', 'giao_vien']
 const ADMIN: readonly Role[] = ['admin']
 const PARENT: readonly Role[] = ['phu_huynh']
 const TEACHER: readonly Role[] = ['giao_vien']
-const isStaff = computed(() => canAccess(STAFF))
 
 // Mục menu theo vai trò (khớp meta.roles trong router.ts): phụ huynh thấy "Con của tôi" và "Thông báo".
 const nav = computed(() =>
@@ -35,9 +34,14 @@ const nav = computed(() =>
   ].filter((item) => canAccess(item.roles)),
 )
 
+const loggingOut = ref(false)
+
 async function onLogout() {
-  await logout()
+  if (loggingOut.value) return
+  loggingOut.value = true
+  const pending = logout()
   await router.replace({ name: 'login' })
+  await pending
 }
 
 function isActive(to: string) {
@@ -118,7 +122,7 @@ onUnmounted(() => clearInterval(timer))
           <p class="truncate font-medium text-white">{{ auth.username }}</p>
           <p class="text-slate-500">{{ auth.role ? ROLE_LABEL[auth.role] : '' }}</p>
         </div>
-        <button class="rounded-lg p-1.5 hover:bg-sidebar-hover hover:text-white" aria-label="Đăng xuất" title="Đăng xuất" @click="onLogout">
+        <button :disabled="loggingOut" class="rounded-lg p-1.5 hover:bg-sidebar-hover hover:text-white disabled:opacity-50" aria-label="Đăng xuất" title="Đăng xuất" @click="onLogout">
           <LogOut class="size-4" />
         </button>
       </div>

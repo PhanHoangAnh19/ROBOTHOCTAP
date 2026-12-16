@@ -1,7 +1,7 @@
 import { watch } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
-import type { Role } from '@/api/auth'
-import { auth, canAccess, ensureSession } from '@/stores/auth'
+import { ensureSession, type Role } from '@/api/auth'
+import { auth, canAccess } from '@/stores/auth'
 
 declare module 'vue-router' {
   interface RouteMeta {

@@ -1,4 +1,7 @@
-// Gọi API đăng nhập của backend (/api/v1/auth). Không lưu trạng thái ở đây — xem stores/auth.ts.
+// Gọi API đăng nhập (/api/v1/auth), tự refresh token và hàm apiFetch dùng chung.
+// Trạng thái phiên lưu ở stores/auth.ts.
+import { auth, clearSession, isLoggedIn, saveTokens } from '@/stores/auth'
+
 export type Role = 'admin' | 'giao_vien' | 'phu_huynh'
 
 export interface Tokens {
@@ -29,20 +32,12 @@ export class AuthError extends Error {
   }
 }
 
-const NETWORK_ERROR = 'Không kết nối được máy chủ. Kiểm tra backend đã bật chưa.'
+const NETWORK_ERROR = 'Không kết nối được máy chủ'
 
-async function toAuthError(res: Response): Promise<AuthError> {
-  let code = ''
-  try {
-    code = (await res.json())?.code ?? ''
-  } catch {
-    // Không phải JSON (vd proxy của Vite trả lỗi khi backend tắt)
-  }
+function toAuthError(res: Response): AuthError {
   if (res.status === 401) return new AuthError('Tên đăng nhập hoặc mật khẩu không đúng', 401)
   if (res.status === 422) return new AuthError('Vui lòng nhập đủ tên đăng nhập và mật khẩu', 422)
-  if (res.status === 503 && code === 'unavailable')
-    return new AuthError('Hệ thống đăng nhập chưa sẵn sàng, liên hệ nhóm BE', 503)
-  if (res.status === 503) return new AuthError('Máy chủ chưa sẵn sàng, thử lại sau ít phút', 503)
+  if (res.status === 503) return new AuthError('Hệ thống đăng nhập chưa sẵn sàng, liên hệ nhóm BE', 503)
   return new AuthError(NETWORK_ERROR, res.status)
 }
 
@@ -60,7 +55,7 @@ async function post<T>(url: string, body: unknown, accessToken?: string): Promis
   } catch {
     throw new AuthError(NETWORK_ERROR, 0)
   }
-  if (!res.ok) throw await toAuthError(res)
+  if (!res.ok) throw toAuthError(res)
   return res.json() as Promise<T>
 }
 
@@ -83,6 +78,96 @@ export async function meRequest(accessToken: string): Promise<Me> {
   } catch {
     throw new AuthError(NETWORK_ERROR, 0)
   }
-  if (!res.ok) throw await toAuthError(res)
+  if (!res.ok) throw toAuthError(res)
   return res.json() as Promise<Me>
+}
+
+// Refresh token chỉ dùng được 1 lần: nhiều request cùng gặp 401 phải chờ CHUNG một lần refresh,
+// nếu không request thứ hai dùng lại token cũ sẽ bị 401 và người dùng bị đăng xuất oan.
+let refreshing: Promise<boolean> | null = null
+
+export function refresh(): Promise<boolean> {
+  if (!auth.refreshToken) {
+    clearSession()
+    return Promise.resolve(false)
+  }
+  refreshing ??= refreshRequest(auth.refreshToken)
+    .then((tokens) => {
+      saveTokens(tokens)
+      return true
+    })
+    .catch((err) => {
+      // Mất mạng hoặc backend tạm tắt (503/5xx) thì giữ phiên để thử lại sau; token không hợp lệ thì xóa phiên.
+      if (!(err instanceof AuthError) || err.status === 401 || err.status === 403 || err.status === 422) clearSession()
+      return false
+    })
+    .finally(() => {
+      refreshing = null
+    })
+  return refreshing
+}
+
+/** fetch có gắn token; gặp 401 thì refresh 1 lần rồi gọi lại. Refresh lỗi → đăng xuất và về /dang-nhap. */
+export async function apiFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const withToken = (): RequestInit => {
+    const headers = new Headers(init.headers)
+    if (auth.accessToken) headers.set('Authorization', `Bearer ${auth.accessToken}`)
+    return { ...init, headers }
+  }
+  const usedToken = auth.accessToken
+  let res = await fetch(input, withToken())
+  if (res.status === 401) {
+    // Nếu request khác vừa xoay token xong trong lúc request này đang chờ, dùng token mới gọi lại ngay
+    const refreshed =
+      Boolean(auth.accessToken && auth.accessToken !== usedToken) || (await refresh())
+    if (refreshed) res = await fetch(input, withToken())
+  }
+  return res
+}
+
+async function loadMe(): Promise<void> {
+  try {
+    const me = await meRequest(auth.accessToken)
+    auth.username = me.username
+    auth.role = me.role
+    auth.verified = true
+  } catch (err) {
+    if (err instanceof AuthError && err.status === 401 && (await refresh())) return loadMe()
+    if (err instanceof AuthError && err.status === 401) clearSession()
+    throw err
+  }
+}
+
+/** Dùng trong route guard: xác minh token đã lưu (sau F5) và lấy vai trò. Trả false nếu phải đăng nhập lại. */
+export async function ensureSession(): Promise<boolean> {
+  if (!isLoggedIn.value) return false
+  if (auth.verified) return true
+  try {
+    await loadMe()
+    return true
+  } catch {
+    return isLoggedIn.value && auth.verified
+  }
+}
+
+export async function login(username: string, password: string): Promise<void> {
+  saveTokens(await loginRequest(username.trim(), password))
+  try {
+    await loadMe()
+  } catch (err) {
+    clearSession()
+    throw err
+  }
+}
+
+export async function logout(): Promise<void> {
+  const token = auth.accessToken
+  clearSession()
+  if (token) {
+    try {
+      await logoutRequest(token) // thu hồi phiên trên server; lỗi mạng vẫn coi như đã đăng xuất ở máy này
+    } catch {
+      /* bỏ qua */
+    }
+  }
 }

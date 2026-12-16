@@ -1,7 +1,6 @@
 // API quản trị (chỉ admin): tài khoản (/api/v1/accounts), robot (/api/v1/devices), nhà cung cấp AI (/api/v1/providers).
 // Mọi lời gọi đi qua apiFetch: tự gắn token, gặp 401 thì refresh 1 lần.
-import type { Role } from '@/api/auth'
-import { apiFetch } from '@/stores/auth'
+import { apiFetch, type Role } from '@/api/auth'
 
 export interface Device {
   id: number
