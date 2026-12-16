@@ -18,11 +18,21 @@ CATEGORIES = {
 }
 
 
-def ask(connection, question, mode, robot_id=None):
+def ask(connection, question, mode, robot_id=None, session_id=None):
     category, system_prompt = prompt_service.resolve(connection, mode)
+    history_args = {}
+    if session_id is not None:
+        history_args["history"] = llm_log_repository.conversation_history(connection, session_id)
+        system_prompt += (
+            "\nDùng lịch sử để tiếp tục đúng bài đang học. Khi học sinh hỏi tiếp, nhắc lại bài và "
+            "các số, bước tính đang làm (kể cả số nhớ nếu có). Không coi một bước đã hoàn thành "
+            "khi học sinh chưa xác nhận kết quả. Chỉ gợi mở bước tiếp theo, không nói đáp án cuối."
+            " Chỉ dùng dữ kiện học sinh cung cấp. Nếu câu hỏi và lịch sử chưa có bài cụ thể, "
+            "hãy hỏi học sinh đang làm bài gì, không tự tạo bài hoặc số liệu."
+        )
     started = time.monotonic()
     try:
-        answer = provider_service.answer(connection, system_prompt, question)
+        answer = provider_service.answer(connection, system_prompt, question, **history_args)
         status = "ok"
     except LLMNotConfigured:
         answer, status = None, "offline"
@@ -38,6 +48,7 @@ def ask(connection, question, mode, robot_id=None):
         provider=getattr(answer, "provider", None), model=getattr(answer, "model", None),
         input_tokens=getattr(answer, "input_tokens", 0), output_tokens=getattr(answer, "output_tokens", 0),
         image_tokens=getattr(answer, "image_tokens", 0), latency_ms=latency_ms if status == "ok" else None,
+        session_id=session_id,
     )
     return {"answer": answer}
 

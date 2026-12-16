@@ -78,6 +78,8 @@ CREATE TABLE IF NOT EXISTS llm_call_logs (
     latency_ms INTEGER CONSTRAINT chk_llm_call_logs_latency CHECK (latency_ms >= 0),
     cost_usd NUMERIC(12, 6) CONSTRAINT chk_llm_call_logs_cost CHECK (cost_usd >= 0)
 );
+ALTER TABLE llm_call_logs ADD COLUMN IF NOT EXISTS session_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_llm_call_logs_session ON llm_call_logs (session_id, llm_log_id);
 INSERT INTO app_settings (setting_key, setting_value) VALUES ('posture_bad_threshold_seconds', '10'::jsonb) ON CONFLICT (setting_key) DO NOTHING;
 INSERT INTO app_settings (setting_key, setting_value) VALUES ('reminder_cooldown_seconds', '120'::jsonb) ON CONFLICT (setting_key) DO NOTHING;
 INSERT INTO app_settings (setting_key, setting_value) VALUES ('debounce_seconds', '2'::jsonb) ON CONFLICT (setting_key) DO NOTHING;
