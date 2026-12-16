@@ -45,6 +45,8 @@ Không thêm lớp bọc JSON hoặc yêu cầu token vào chúng.
 | POST | `/ask-ai` | `{"question":"...","mode":"GIAI_TOAN"}` | `{"answer":"..."}` |
 | POST | `/sensor-event` | `{"event_type":"TU_THE_CO","detail":"..."}` | `{"status":"ok"}` |
 | GET | `/events` | Không có | `{"summary":{...},"events":[...]}` |
+| POST | `/llm-log` | Log 1 lượt LLM từ robot (xem mục Log LLM) | `{"status":"ok"}` |
+| GET | `/llm-logs?limit=50&offset=0` | Không có | `{"logs":[...]}` (mới nhất trước) |
 
 `question`, `event_type`, `detail` là chuỗi; `mode` mặc định `GIAI_TOAN`,
 giữ hỗ trợ chuỗi loại/chế độ lạ. `mode` lạ dùng prompt `THAC_MAC`,
@@ -71,19 +73,27 @@ Mỗi sự kiện chỉ có `id`, `timestamp` (`YYYY-MM-DD HH:MM:SS`), `event_ty
 
 ## API quản trị và API có phiên bản
 
-| Method | URL dưới `/api/v1` | Xác thực |
-|---|---|---|
-| GET | `/health` | Công khai |
-| POST | `/auth/login` | JSON `username`, `password` |
-| POST | `/auth/refresh` | JSON `refresh_token` |
-| POST | `/auth/logout` | Bearer access JWT |
-| GET, POST | `/devices`, `/providers`, `/prompts` | Bearer access JWT |
-| GET, PUT, DELETE | `/devices/{id}`, `/providers/{id}`, `/prompts/{id}` | Bearer access JWT |
-| POST, DELETE | `/devices/{id}/token` | Bearer access JWT |
-| POST | `/providers/{id}/test` | Bearer access JWT |
-| POST | `/sensor-event`, `/ask-ai` | Bearer token robot |
-| GET | `/events`, `/stats` | Bearer access JWT |
-| GET, PUT | `/settings` | Bearer access JWT |
+| Method | URL dưới `/api/v1` | Xác thực | Vai trò được phép |
+|---|---|---|---|
+| GET | `/health` | Công khai | — |
+| POST | `/auth/login` | JSON `username`, `password` | — |
+| POST | `/auth/refresh` | JSON `refresh_token` | — |
+| POST | `/auth/logout` | Bearer access JWT | mọi vai trò |
+| GET | `/auth/me` | Bearer access JWT | mọi vai trò → `{"id", "username", "role"}` |
+| GET, POST, PUT, DELETE | `/devices`, `/devices/{id}`, `/devices/{id}/token` | Bearer access JWT | `admin` |
+| GET, POST, PUT, DELETE | `/providers`, `/providers/{id}`, `POST /providers/{id}/test` | Bearer access JWT | `admin` |
+| GET, POST, PUT, DELETE | `/prompts`, `/prompts/{id}` | Bearer access JWT | `admin`, `giao_vien` |
+| GET | `/settings` | Bearer access JWT | mọi vai trò |
+| PUT | `/settings` | Bearer access JWT | `admin`, `giao_vien` |
+| GET | `/events`, `/stats`, `/llm-logs` | Bearer access JWT | mọi vai trò |
+| POST | `/sensor-event`, `/ask-ai`, `/llm-log` | Bearer token robot | — |
+
+### Vai trò tài khoản
+Ba vai trò: `admin`, `giao_vien`, `phu_huynh` (cột `admin_accounts.account_role`). Tài khoản tạo
+trước khi có cột này tự là `admin`. Sai vai trò → **403** `{"detail": "Không có quyền truy cập", "code": "forbidden"}`.
+Access token có claim `role` để giao diện đọc nhanh, nhưng **quyền luôn đọc từ database ở mỗi request**:
+đổi vai trò có hiệu lực ngay với token đang dùng. Giao diện nên gọi `GET /api/v1/auth/me` sau khi
+đăng nhập và mỗi lần tải lại trang. Chưa gắn phụ huynh với học sinh cụ thể (chưa có bảng học sinh).
 
 Các API danh sách quản trị nhận `limit` (1–100, mặc định 50) và `offset` (≥0).
 PUT thay toàn bộ dữ liệu nhập. Schema đầy đủ có trong `/docs`.
@@ -95,9 +105,11 @@ Tạo `JWT_SECRET` và `PROVIDER_ENCRYPTION_KEY` bằng các lệnh sau rồi đ
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 python scripts/seed_admin.py --username admin
+python scripts/seed_admin.py --username co_lan --role giao_vien
+python scripts/seed_admin.py --username me_an --role phu_huynh
 ```
 
-Script nhập mật khẩu ẩn và không có mật khẩu mặc định. JWT_SECRET cần ít nhất
+Script nhập mật khẩu ẩn và không có mật khẩu mặc định; `--role` mặc định là `admin`. JWT_SECRET cần ít nhất
 32 ký tự; khi chưa cấu hình, API auth trả 503, các API cũ vẫn sử dụng được.
 Refresh token được xoay sau mỗi lần dùng; logout thu hồi cả phiên và access JWT.
 Token robot chỉ trả rõ khi cấp, trong DB chỉ lưu SHA-256; cấp lại thay token cũ,
@@ -110,8 +122,8 @@ Chỉ một provider được active tại một thời điểm; tắt provider 
 
 | Method | URL | Xác thực |
 |---|---|---|
-| GET | `/api/v1/settings` | Bearer access JWT |
-| PUT | `/api/v1/settings` | Bearer access JWT |
+| GET | `/api/v1/settings` | Bearer access JWT (mọi vai trò) |
+| PUT | `/api/v1/settings` | Bearer access JWT (`admin`, `giao_vien`) |
 
 GET trả toàn bộ cấu hình dạng `{key: value}`.
 PUT nhận JSON object `{key: value}`, cập nhật bằng upsert, trả lại toàn bộ cấu hình.
@@ -137,11 +149,33 @@ Khi không có khóa hoặc LLM lỗi, `/ask-ai` vẫn trả đúng câu offline
 Client chỉ gửi nội dung văn bản, retry có giới hạn cho lỗi mạng, 429 và 5xx;
 log số token, độ trễ và loại lỗi, không log câu hỏi/đáp án/khóa.
 
+## Log LLM (tuần 5 — D4, Q8)
+
+Bảng `llm_call_logs` lưu mỗi lượt gọi LLM, **chỉ văn bản và số**, theo hợp đồng ở
+`web-service/README.md` (trang "AI & chi phí" của dashboard tự dùng khi API có mặt).
+
+- **`call_source = 'server'`**: mỗi `/ask-ai` tự ghi 1 dòng. Token đọc từ `usage` / `usageMetadata`
+  mà LLM trả về; `latency_ms` = từ lúc nhận câu hỏi tới lúc có câu trả lời.
+  `status`: `ok`, `offline` (chưa cấu hình provider/khóa), `error` (gọi LLM thất bại).
+- **`call_source = 'edge'`**: robot gọi LLM vision **trực tiếp** với ảnh trang đã qua Privacy Gate
+  (kiến trúc mục 04: ảnh không bao giờ tới server), rồi `POST /llm-log`:
+
+```json
+{"mode":"DAY_HOC","question":"...","answer":"...","status":"ok","provider":"Gemini",
+ "model":"gemini-2.5-flash","input_tokens":420,"output_tokens":50,"image_tokens":258,"latency_ms":3120}
+```
+
+`latency_ms` của robot = từ lúc bấm chụp tới lúc có phản hồi (đo Q8). `cost_usd` để trống thì
+dashboard tự tính theo đơn giá. Loại sự kiện `CONG_RIENG_TU` (robot báo lý do cổng chặn ảnh, C3)
+có nhãn `Cổng Riêng Tư Chặn Ảnh`.
+
 ## Riêng tư và kiểm thử
 
 Tất cả schema sự kiện đặt `extra="forbid"`: các trường `image`, `base64`, `file`,
 `video` hay trường lạ đều trả 422. Không có endpoint upload ảnh, không dùng
 `UploadFile`, không có thao tác ghi media và không có cột lưu media.
+Các trường văn bản (`detail`, `question`, `answer`) cũng trả 422 nếu chứa `data:image`
+hoặc một chuỗi base64 liền ≥ 256 ký tự — chặn ảnh nhét vào trường chữ (Q11).
 
 Sau khi PostgreSQL healthy, chạy trong `be/`:
 
@@ -156,8 +190,7 @@ sau từng test. Các kiểm thử provider dùng phản hồi LLM giả lập, 
 
 ## Phạm vi còn thiếu từ project gốc
 
-- `dashboard.html` hiện thiếu hàm `triggerSensor` và phần cuối tài liệu HTML;
-  không sửa vì nằm ngoài `be/`.
+- Dashboard quản trị đã được chuyển sang ứng dụng riêng tại `web-service/` (**Vue 3 + Vite**, chạy qua `npm run dev` tại `http://localhost:5173`), giao tiếp trực tiếp với các API công khai (`POST /sensor-event`, `POST /ask-ai`, `GET /events`) và bộ API quản trị `/api/v1/*`; file `dashboard.html` cũ không còn sử dụng.
 - Chưa có định nghĩa phiên học hay dữ liệu bắt đầu/kết thúc phiên trong API gốc;
   giữ cách tính thời lượng cũ, chưa thêm thống kê số phiên.
 - Không có file dữ liệu SQLite trong `be/` lúc khảo sát; không có dữ liệu cũ để chuyển.

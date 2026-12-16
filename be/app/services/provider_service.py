@@ -54,8 +54,11 @@ def test_connection(connection, provider_id):
 def answer(connection, system_prompt, question):
     provider = repository.active(connection)
     if provider:
-        return ai_client.openai_completion(provider["base_url"], decrypt_api_key(provider["encrypted_api_key"]),
-                                           provider["model"], system_prompt, question)
+        result = ai_client.openai_completion(provider["base_url"], decrypt_api_key(provider["encrypted_api_key"]),
+                                             provider["model"], system_prompt, question)
+        if isinstance(result, ai_client.LLMResult):
+            result.provider = provider["name"]
+        return result
     settings = get_settings()
     if settings.llm_base_url:
         return ai_client.openai_completion(settings.llm_base_url, settings.llm_api_key.get_secret_value(),

@@ -1,27 +1,41 @@
 <script setup lang="ts">
-// Trang chi tiết học sinh / phiên học (tuần 4 — task 9):
-// thống kê theo ngày/tuần, danh sách phiên học, timeline sự kiện của từng phiên.
-import { computed, ref, watch } from 'vue'
+// Trang chi tiết học sinh (số liệu thật): sự kiện robot của bé → thống kê ngày/tuần, phiên học, timeline.
+// Giáo viên chỉ mở được bé trong lớp mình, admin xem mọi bé (backend lọc, ngoài phạm vi → không tìm thấy).
+import { computed, onMounted, ref, watch } from 'vue'
 import { ArrowLeft, Bell, Clock, MessageCircleQuestion, Timer } from 'lucide-vue-next'
-import { STUDENTS, currentFocus } from '@/data/mock'
-import { eventsForStudent, useRobotEvents } from '@/stores/robot'
+import { classOverview, studentEvents, type OverviewStudent, type StudentEvent } from '@/api/family'
 import { dailyStats, dayLabel, hhmm, shortDate, splitSessions, weeklyStats } from '@/utils/stats'
 import StudentAvatar from '@/components/StudentAvatar.vue'
-import MoodBadge from '@/components/MoodBadge.vue'
-import FocusBar from '@/components/FocusBar.vue'
 import StatCard from '@/components/StatCard.vue'
 import EventTimeline from '@/components/EventTimeline.vue'
 import StudyBarChart from '@/components/charts/StudyBarChart.vue'
 import ReminderLineChart from '@/components/charts/ReminderLineChart.vue'
 
 const props = defineProps<{ id: string }>()
-const { state } = useRobotEvents()
+const EVENT_LIMIT = 200
 
-const student = computed(() => STUDENTS.find((s) => s.id === props.id))
-const source = computed(() => {
-  state.events // tự cập nhật khi robot gửi sự kiện mới
-  return student.value ? eventsForStudent(student.value) : { events: [], isReal: false }
-})
+const student = ref<OverviewStudent | null>(null)
+const events = ref<StudentEvent[]>([])
+const loading = ref(true)
+
+async function load() {
+  loading.value = true
+  try {
+    const id = Number(props.id)
+    const found = Number.isInteger(id) ? (await classOverview()).students.find((s) => s.id === id) ?? null : null
+    // Tải xong sự kiện rồi mới hiện trang, tránh nháy "chưa có phiên học"
+    events.value = found ? (await studentEvents(id, EVENT_LIMIT)).events : []
+    student.value = found
+  } catch {
+    student.value = null
+  } finally {
+    loading.value = false
+  }
+}
+onMounted(load)
+watch(() => props.id, load)
+
+const source = computed(() => ({ events: events.value }))
 
 const period = ref<'day' | 'week'>('day')
 
@@ -54,26 +68,25 @@ const durationLabel = (start: Date, end: Date) => {
 
 <template>
   <div v-if="student" class="mx-auto max-w-7xl p-4 sm:p-6 lg:p-8">
-    <RouterLink to="/" class="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900">
-      <ArrowLeft class="size-4" /> Tổng quan lớp
+    <RouterLink to="/hoc-sinh" class="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900">
+      <ArrowLeft class="size-4" /> Danh sách học sinh
     </RouterLink>
 
     <!-- Thông tin học sinh -->
     <div class="mt-4 flex flex-wrap items-center gap-4 rounded-2xl border border-slate-200 bg-white p-5">
-      <StudentAvatar :name="student.name" size="lg" />
+      <StudentAvatar :name="student.nickname" size="lg" />
       <div class="min-w-0 flex-1">
-        <h1 class="text-xl font-bold">{{ student.name }}</h1>
-        <p class="text-sm text-slate-500">{{ student.className }} · {{ student.group }}</p>
-        <p v-if="student.note" class="mt-1 text-sm italic text-slate-600">“{{ student.note }}”</p>
+        <h1 class="text-xl font-bold">{{ student.nickname }}</h1>
+        <p class="text-sm text-slate-500">
+          Khối {{ student.grade }}<template v-if="student.classes.length"> · Lớp {{ student.classes.map((c) => c.name).join(', ') }}</template>
+        </p>
       </div>
-      <div class="flex flex-wrap items-center gap-5">
-        <div><p class="text-xs text-slate-400">Tập trung hôm nay</p><FocusBar :value="currentFocus(student)" /></div>
-        <div><p class="text-xs text-slate-400">Tâm trạng</p><MoodBadge :mood="student.mood" /></div>
-        <span
-          :class="source.isReal ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'"
-          class="rounded-full px-2.5 py-1 text-xs font-medium"
-        >
-          {{ source.isReal ? '● Dữ liệu thật từ robot' : 'Dữ liệu mẫu' }}
+      <div class="flex flex-wrap items-center gap-3">
+        <span v-if="student.homework_total"
+          :class="student.homework_submitted < student.homework_total ? 'bg-rose-50 text-rose-600' : 'bg-emerald-50 text-emerald-700'"
+          class="rounded-full px-2.5 py-1 text-xs font-medium">Bài tập {{ student.homework_submitted }}/{{ student.homework_total }} đã nộp</span>
+        <span :class="student.robot ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'" class="rounded-full px-2.5 py-1 text-xs font-medium">
+          {{ student.robot ? `● Robot ${student.robot.name}` : 'Chưa ghép robot' }}
         </span>
       </div>
     </div>
@@ -105,8 +118,8 @@ const durationLabel = (start: Date, end: Date) => {
           <ReminderLineChart :labels="chart.labels" :posture="chart.posture" :attention="chart.attention" />
         </div>
       </div>
-      <p v-if="source.isReal" class="mt-3 text-xs text-slate-400">
-        Backend hiện chỉ trả 50 sự kiện gần nhất — số liệu ngày/tuần cũ hơn sẽ đầy đủ khi nhóm BE có API thống kê.
+      <p v-if="events.length >= EVENT_LIMIT" class="mt-3 text-xs text-slate-400">
+        Đang tính trên {{ EVENT_LIMIT }} sự kiện gần nhất của bé.
       </p>
     </section>
 
@@ -114,7 +127,9 @@ const durationLabel = (start: Date, end: Date) => {
     <div class="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-[320px_minmax(0,1fr)]">
       <section class="rounded-2xl border border-slate-200 bg-white p-3">
         <h2 class="px-2 pb-2 pt-1 font-semibold">Phiên học</h2>
-        <p v-if="!sessions.length" class="px-2 py-6 text-center text-sm text-slate-400">Chưa có phiên học nào.</p>
+        <p v-if="!sessions.length" class="px-2 py-6 text-center text-sm text-slate-400">
+          {{ student.robot ? 'Chưa có phiên học nào từ robot.' : 'Bé chưa ghép robot nên chưa có phiên học.' }}
+        </p>
         <ul class="max-h-[520px] space-y-1 overflow-y-auto">
           <li v-for="(s, i) in sessions" :key="s.start.getTime()">
             <button
@@ -144,7 +159,8 @@ const durationLabel = (start: Date, end: Date) => {
     </div>
   </div>
 
+  <div v-else-if="loading" class="p-10 text-center text-slate-400">Đang tải...</div>
   <div v-else class="p-10 text-center text-slate-500">
-    Không tìm thấy học sinh. <RouterLink to="/" class="text-brand-600 underline">Về tổng quan</RouterLink>
+    Không tìm thấy học sinh. <RouterLink to="/hoc-sinh" class="text-brand-600 underline">Về danh sách học sinh</RouterLink>
   </div>
 </template>

@@ -4,6 +4,7 @@ from typing import Annotated
 from fastapi import Depends, Query
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from app.common.exceptions import BusinessError
 from app.common.pagination import Pagination
 from app.db.pool import get_pool
 from app.middleware.admin_auth import verify_admin
@@ -23,7 +24,18 @@ Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
 
 
 def get_current_admin(connection: Connection, credentials: Credentials):
+    """Mọi tài khoản đã đăng nhập (admin, giáo viên, phụ huynh)."""
     return verify_admin(connection, credentials)
+
+
+def require_roles(*roles):
+    """Chỉ cho các vai trò được liệt kê; vai trò đọc từ database ở mỗi request, sai quyền trả 403."""
+    def dependency(connection: Connection, credentials: Credentials):
+        session = verify_admin(connection, credentials)
+        if session["role"] not in roles:
+            raise BusinessError("forbidden", "Không có quyền truy cập")
+        return session
+    return dependency
 
 
 def get_current_device(connection: Connection, credentials: Credentials):
