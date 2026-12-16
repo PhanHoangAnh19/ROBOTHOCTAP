@@ -37,8 +37,51 @@ QUESTIONS_20 = [
 FIELDNAMES = ["ma_cau", "mode", "cau_hoi", "robot_tra_loi", "thoi_gian_ms", "dat_hay_chua", "ghi_chu"]
 
 
-def post_ask_ai(mode: str, question: str) -> str:
-    payload = json.dumps({"question": question, "mode": mode}).encode("utf-8")
+MULTI_TURN_SCENARIOS = [
+    (
+        "MT01_TOAN_NHO",
+        "GIAI_TOAN",
+        [
+            "35 + 19 bằng bao nhiêu vậy robot, con tính ra 44",
+            "5 cộng 9 bằng 14 rồi sao nữa robot ơi",
+            "rồi sao nữa robot?",
+        ],
+    ),
+    (
+        "MT02_CHINH_TA",
+        "DAY_HOC",
+        [
+            "Chữ 'trái cây' hay 'chái cây' mới đúng chính tả vậy robot?",
+            "Thế còn 'cây tre' viết tr hay ch và nghĩa là gì?",
+        ],
+    ),
+    (
+        "MT03_KIEN_THUC",
+        "THAC_MAC",
+        [
+            "Tại sao nước lại bốc hơi khi trời nắng vậy robot?",
+            "Vậy khi hơi nước bay lên cao thì chuyện gì xảy ra tiếp theo?",
+        ],
+    ),
+]
+
+MULTI_FIELDNAMES = [
+    "kich_ban",
+    "session_id",
+    "luot",
+    "mode",
+    "cau_hoi",
+    "robot_tra_loi",
+    "thoi_gian_ms",
+    "dat_hay_chua",
+    "ghi_chu",
+]
+
+def post_ask_ai(mode: str, question: str, session_id: str | None = None) -> str:
+    body = {"question": question, "mode": mode}
+    if session_id:
+        body["session_id"] = session_id
+    payload = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(
         f"{BASE_URL}/ask-ai",
         data=payload,
@@ -84,7 +127,36 @@ def save_csv(out_csv: Path, new_rows: list[dict]):
         writer.writeheader()
         writer.writerows(rows)
 
+def run_multi_turn(out_csv: Path):
+    rows = []
+    run_tag = int(time.time())
+    for scenario_id, mode, turns in MULTI_TURN_SCENARIOS:
+        session_id = f"{scenario_id.lower()}-{run_tag}"
+        for idx, question in enumerate(turns, start=1):
+            t0 = time.perf_counter()
+            answer = post_ask_ai(mode, question, session_id=session_id)
+            ms = round((time.perf_counter() - t0) * 1000)
+            rows.append({
+                "kich_ban": scenario_id,
+                "session_id": session_id,
+                "luot": idx,
+                "mode": mode,
+                "cau_hoi": question,
+                "robot_tra_loi": answer.replace("\n", " "),
+                "thoi_gian_ms": ms,
+                "dat_hay_chua": "",
+                "ghi_chu": "",
+            })
+            print(f"[{scenario_id} - Lượt {idx}] ({ms}ms) -> {answer[:80]}")
+            if REQUEST_DELAY_SEC > 0:
+                time.sleep(REQUEST_DELAY_SEC)
 
+    with out_csv.open("w", newline="", encoding="utf-8-sig") as f:
+        writer = csv.DictWriter(f, fieldnames=MULTI_FIELDNAMES, delimiter=";")
+        writer.writeheader()
+        writer.writerows(rows)
+    print(f"\nĐã lưu kết quả đa lượt tại: {out_csv}")
+    
 def main():
     out_csv = Path(__file__).resolve().parent / "ket_qua_20_cau.csv"
     new_rows = []
@@ -107,7 +179,7 @@ def main():
 
     save_csv(out_csv, new_rows)
     print(f"\nXong! Đã lưu tại: {out_csv}")
-
+    run_multi_turn(Path(__file__).resolve().parent / "ket_qua_da_luot.csv")
 
 if __name__ == "__main__":
     main()

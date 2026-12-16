@@ -52,16 +52,12 @@ def test_connection(connection, provider_id):
 
 
 def answer(connection, system_prompt, question, history=None):
-    history_args = {"history": history} if history is not None else {}
     provider = repository.active(connection)
     if provider:
-        result = ai_client.openai_completion(provider["base_url"], decrypt_api_key(provider["encrypted_api_key"]),
-                                             provider["model"], system_prompt, question, **history_args)
-        if isinstance(result, ai_client.LLMResult):
-            result.provider = provider["name"]
-        return result
+        return ai_client.openai_completion(provider["base_url"], decrypt_api_key(provider["encrypted_api_key"]),
+                                           provider["model"], system_prompt, question, history=history)
     settings = get_settings()
     if settings.llm_base_url:
         return ai_client.openai_completion(settings.llm_base_url, settings.llm_api_key.get_secret_value(),
-                                           settings.llm_model, system_prompt, question, **history_args)
-    return ai_client.gemini_completion(system_prompt, question, **history_args)
+                                           settings.llm_model, system_prompt, question, history=history)
+    return ai_client.gemini_completion(system_prompt, question, history=history)

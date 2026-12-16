@@ -3,22 +3,21 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.guards import TextNoImage
-
+SessionIdType = Annotated[str, Field(max_length=64, pattern=r"^[A-Za-z0-9_-]+$")]
 
 class EventSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
 class AskPayload(EventSchema):
-    question: TextNoImage
+    question: str
     mode: str = "GIAI_TOAN"
-    session_id: Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")] | None = None
+    session_id: SessionIdType | None = None
 
 
 class SensorEventPayload(EventSchema):
     event_type: str
-    detail: TextNoImage
+    detail: str
 
 
 class AskResponse(EventSchema):

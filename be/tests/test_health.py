@@ -137,7 +137,7 @@ def test_provider_and_prompt_crud(client, db, admin, monkeypatch):
     assert client.get("/api/v1/providers", headers=headers).status_code == 200
     assert client.get(f"/api/v1/providers/{provider_id}", headers=headers).status_code == 200
     assert client.put(f"/api/v1/providers/{provider_id}", headers=headers, json={**data, "is_active": True}).status_code == 200
-    monkeypatch.setattr(ai_client, "openai_completion", lambda *args: "Đáp án thử")
+    monkeypatch.setattr(ai_client, "openai_completion", lambda *args, **kwargs: "Đáp án thử")
     assert client.post(f"/api/v1/providers/{provider_id}/test", headers=headers).json() == {"status": "ok"}
     prompt = {"mode": "TEST_MODE", "category_name": "Thử", "system_prompt": "Gợi ý"}
     prompt_created = client.post("/api/v1/prompts", headers=headers, json=prompt)
