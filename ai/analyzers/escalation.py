@@ -104,6 +104,9 @@ ESCALATION_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
 # Các cụm nói quá/thành ngữ vô hại chứa từ khoá nhạy cảm.
 # Nếu câu chỉ rơi vào các cụm này thì bỏ qua cụm từ khoá tương ứng.
 HYPERBOLE_GUARDS: dict[str, tuple[str, ...]] = {
+    "rat buon": ("rat buon ngu",),
+    "buon qua": ("buon ngu qua",),
+    "bi danh": ("bi danh dau", "bi danh gia"),
     "muon chet": (
         "cuoi muon chet",
         "muon chet cuoi",
@@ -183,8 +186,12 @@ def check_escalation(text: str) -> dict:
                         and not any(form in original_lower for form in dangerous_forms)):
                     continue
             guards = HYPERBOLE_GUARDS.get(keyword, ())
-            if guards and any(_contains_phrase(normalized, guard) for guard in guards):
-                continue
+            if guards:
+                remaining = normalized
+                for guard in guards:
+                    remaining = _phrase_pattern(guard).sub(" | ", remaining)
+                if not _contains_phrase(remaining, keyword):
+                    continue
             return {"needs_escalation": True, "reason": reason}
 
     return {"needs_escalation": False, "reason": None}
