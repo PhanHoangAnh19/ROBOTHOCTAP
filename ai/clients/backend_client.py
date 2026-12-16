@@ -140,10 +140,15 @@ class BackendEventPublisher:
             cooldown_key=f"GATE:{status_code}",
         )
 
-    def send_llm_log(self, mode: str, question: str, llm_result: dict, latency_ms: int | None) -> bool:
+    def send_llm_log(self, mode: str, question: str, llm_result: dict, latency_ms: int | None,
+                     session_id: str | None = None) -> bool:
         """
         D4/Q8: báo về backend 1 lượt hỏi LLM (câu hỏi, câu trả lời, token, độ trễ chụp→phản hồi).
         Chỉ chữ và số — ảnh trang đã gửi thẳng lên LLM và không bao giờ tới backend.
+
+        Issue #21: `session_id` chỉ được gửi khi bật `ROBOT_SESSION_LOG=1`, vì schema BE hiện
+        đặt `extra="forbid"` và chưa có trường này — gửi sớm sẽ bị 422 và mất log im lặng.
+        Nếu BE vẫn trả 422 thì tự gửi lại 1 lần KHÔNG kèm `session_id` để không mất lượt.
         """
         payload = {
             "mode": mode,
@@ -157,8 +162,15 @@ class BackendEventPublisher:
             "image_tokens": int(llm_result.get("image_tokens", 0)),
             "latency_ms": latency_ms,
         }
+        session_enabled = os.getenv("ROBOT_SESSION_LOG", "0") == "1"
+        if session_id and session_enabled:
+            payload["session_id"] = session_id
         try:
-            return requests.post(self.llm_log_url, json=payload, timeout=2.0).status_code == 200
+            status = requests.post(self.llm_log_url, json=payload, timeout=2.0).status_code
+            if status == 422 and "session_id" in payload:
+                payload.pop("session_id", None)
+                status = requests.post(self.llm_log_url, json=payload, timeout=2.0).status_code
+            return status == 200
         except Exception:
             return False
 

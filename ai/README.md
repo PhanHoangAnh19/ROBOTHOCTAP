@@ -120,3 +120,20 @@ Có thể xuất các biến môi trường trước khi chạy để hiệu ch�
 | `AI_ATTENTION_MIN_EAR` | 0.20 | Ngưỡng EAR để bắt đầu trạng thái nhắm mắt; ngưỡng mở lại cao hơn 0,05 (tối đa 1) |
 
 Nếu thiếu `espeak-ng`, monitor thử dùng `espeak`. Khi thử nhắm mắt, nhìn thẳng và để mắt không bị tay che. Mất mốc dưới 0,8 giây giữ bộ đếm, nhưng chỉ kích hoạt cảnh báo buồn ngủ khi có lại mẫu mặt. Nếu camera không thấy mặt liên tục 10 giây, HUD nhắc nhìn về camera và không gửi cảnh báo buồn ngủ từ các khung mất mốc. Giữ các ngưỡng tư thế và EAR mặc định cho đến khi có phép đo Q4 sau chỉnh trên máy đích.
+
+### Bộ nhớ hội thoại theo phiên (issue #21)
+
+Robot giữ **5 lượt hỏi–đáp gần nhất** bằng chữ trong RAM và tự mở phiên mới khi bé đổi bài.
+Ảnh trang cũ **không** được giữ lại (Q10), lượt lỗi/offline không vào bộ nhớ.
+
+- **Phím `n`:** bắt đầu phiên học mới (xoá ngữ cảnh bài cũ).
+- **Đổi trang vở:** khi ảnh trang vừa chụp khác trang trước (so 16×16 mức xám trong RAM) robot tự mở phiên mới.
+- **Hỏi tiếp không cần chụp lại:** gõ câu hỏi vào terminal rồi Enter. Câu có dấu hiệu cần người lớn hỗ trợ vẫn bị chặn trước, không gửi lên Gemini.
+- **Nghỉ quá 10 phút:** phiên tự cắt (`AI_SESSION_IDLE_SECONDS`, mặc định `600`).
+- Console in `[SESSION] sess_… · N lượt`, HUD hiện `Phien: sess_… (N luot)`.
+
+`session_id` chỉ được gửi kèm `POST /llm-log` khi bật `ROBOT_SESSION_LOG=1`
+(mặc định **tắt** vì schema backend đặt `extra="forbid"` và chưa có trường này — gửi sớm sẽ bị 422).
+Khi backend đã nhận `session_id`, bật biến này để dashboard nhóm các lượt cùng phiên.
+
+Kiểm thử không cần mạng: `python3 ai/test_session_memory.py`.

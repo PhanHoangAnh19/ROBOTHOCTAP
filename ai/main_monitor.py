@@ -15,14 +15,19 @@ Phím tắt khi chạy:
           Cần GEMINI_API_KEY trong biến môi trường hoặc ai/.env; thiếu key → chế độ offline.
     'm' : Bật/Tắt chế độ [Tự động xóa/làm mờ mặt] vs [Chặn nghiêm ngặt]
     'b' : Đổi kiểu che mặt giữa [BLUR - Làm mờ Pixelate] và [BLACKOUT - Hộp đen]
+    'n' : Bắt đầu phiên học mới (xoá ngữ cảnh bài cũ) — issue #21
     's' : Lưu ảnh mẫu kiểm thử vào ai/data/privacy_passed/ hoặc privacy_blocked/
     'q' : Thoát chương trình
+
+Hỏi tiếp không cần chụp lại (issue #21): gõ câu hỏi vào terminal rồi Enter. Robot dùng lịch sử
+chữ của phiên hiện tại (tối đa 5 lượt) để trả lời nối mạch. Ảnh cũ KHÔNG được giữ lại (Q10).
 """
 
 import os
 import sys
 import cv2
 import time
+import queue
 from time import monotonic
 import argparse
 import threading
@@ -53,6 +58,7 @@ try:
     from ai.clients.llm_client import PageTutorClient
     from ai.prompts.llm_socratic import SOCRATIC_SYSTEM_PROMPT
     from ai.utils.image_optimizer import optimize_for_llm
+    from ai.utils.page_signature import page_signature, pages_differ
     from ai.utils.runtime_settings import env_threshold
 except ImportError:
     from detectors.posture_math import calculate_shoulder_tilt, calculate_neck_tilt, calculate_head_desk_proxy
@@ -69,6 +75,7 @@ except ImportError:
     from clients.llm_client import PageTutorClient
     from prompts.llm_socratic import SOCRATIC_SYSTEM_PROMPT
     from utils.image_optimizer import optimize_for_llm
+    from utils.page_signature import page_signature, pages_differ
     from utils.runtime_settings import env_threshold
 
 PAGE_MODE = "DAY_HOC"  # Chế độ gợi mở Socratic cho bài trên trang vở
@@ -346,6 +353,20 @@ def _show_gate_subwindow(privacy_gate, source_img, gate_res, subwindow_positione
         subwindow_positioned_ref[0] = True
 
 
+def _report_llm_turn(publisher, tutor, question: str, res: dict, total_ms: int):
+    """In phản hồi và gửi log chữ/số về backend — dùng chung cho lượt chụp trang và lượt hỏi tiếp."""
+    print("\n" + "─" * 60)
+    print(f"🤖 PHẢN HỒI LLM [{res['status']}] — {total_ms / 1000:.1f}s"
+          + (f" (LLM {res['llm_latency_ms'] / 1000:.1f}s)" if res.get("llm_latency_ms") else ""))
+    print(f"   Phiên: {tutor.session_id} · {tutor.turns} lượt")
+    print(f"   Token: vào {res['input_tokens']} (ảnh {res['image_tokens']}) | ra {res['output_tokens']}")
+    print(f"   {res['answer']}")
+    logged = publisher.send_llm_log(PAGE_MODE, question, res, total_ms if res["status"] == "ok" else None,
+                                    session_id=tutor.session_id)
+    print(f"   📝 Log LLM gửi backend: {'OK' if logged else 'thất bại (backend tắt?)'}")
+    print("─" * 60 + "\n")
+
+
 def _ask_llm_in_background(tutor, publisher, image_jpeg: bytes, est_tokens: int,
                            question: str, t_capture: float, llm_state: dict):
     """
@@ -357,15 +378,36 @@ def _ask_llm_in_background(tutor, publisher, image_jpeg: bytes, est_tokens: int,
     # Q8: độ trễ tính từ lúc bấm chụp tới lúc có phản hồi (gồm cổng + tối ưu + LLM)
     total_ms = round((time.perf_counter() - t_capture) * 1000)
     llm_state.update(busy=False, status=res["status"], latency_ms=total_ms)
+    _report_llm_turn(publisher, tutor, question, res, total_ms)
 
-    print("\n" + "─" * 60)
-    print(f"🤖 PHẢN HỒI LLM [{res['status']}] — chụp→phản hồi {total_ms / 1000:.1f}s"
-          + (f" (LLM {res['llm_latency_ms'] / 1000:.1f}s)" if res.get("llm_latency_ms") else ""))
-    print(f"   Token: vào {res['input_tokens']} (ảnh {res['image_tokens']}) | ra {res['output_tokens']}")
-    print(f"   {res['answer']}")
-    logged = publisher.send_llm_log(PAGE_MODE, question, res, total_ms if res["status"] == "ok" else None)
-    print(f"   📝 Log LLM gửi backend: {'OK' if logged else 'thất bại (backend tắt?)'}")
-    print("─" * 60 + "\n")
+
+def _ask_followup_in_background(tutor, publisher, question: str, t_start: float, llm_state: dict):
+    """Lượt hỏi tiếp bằng chữ trong cùng phiên — không chụp lại, không gửi ảnh (issue #21)."""
+    res = tutor.ask_followup(question)
+    total_ms = round((time.perf_counter() - t_start) * 1000)
+    llm_state.update(busy=False, status=res["status"], latency_ms=total_ms)
+    _report_llm_turn(publisher, tutor, question, res, total_ms)
+
+
+def _start_followup(question: str, tutor, publisher, speaker, llm_state: dict) -> None:
+    """
+    Một câu bé gõ trong terminal: kiểm tra dấu hiệu cần người lớn hỗ trợ TRƯỚC,
+    nếu không thì mới hỏi tiếp LLM. Gọi hàm này ở luồng chính cho gọn.
+    """
+    if check_escalation(question)["needs_escalation"]:
+        # Không in nguyên văn câu của bé và không gửi đi đâu — chỉ báo hiệu cần người lớn (#18).
+        message = "Robot đang nghe con. Con có thể nói chuyện với bố mẹ hoặc thầy cô để được giúp nhé."
+        print("\n💬 Câu bé vừa nói cần người lớn hỗ trợ (nội dung được ẩn để bảo vệ riêng tư).")
+        print(message)
+        speaker.say(message)
+        llm_state.update(busy=True, status="")
+        threading.Thread(target=_send_escalation_in_background,
+                         args=(publisher, llm_state), daemon=True).start()
+        return
+    print(f"\n💬 Hỏi tiếp (không chụp lại): {question}")
+    llm_state.update(busy=True, status="")
+    threading.Thread(target=_ask_followup_in_background,
+                     args=(tutor, publisher, question, time.perf_counter(), llm_state), daemon=True).start()
 
 
 def _send_escalation_in_background(publisher, llm_state):
@@ -465,6 +507,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
     subwin_moved   = [False]
     last_captured_target = None
     last_capture_is_page = False
+    last_page_signature = None  # dấu vân tay trang vừa hỏi — đổi trang thì mở phiên mới (#21)
     last_gate_res  = {
         "is_safe": True,
         "status": "SAN_SANG",
@@ -485,6 +528,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
     if enable_gate:
         print("👉 Phím tắt Cổng riêng tư (Privacy Gate):")
         print("   - Phím 'c': Chụp & kiểm duyệt qua Privacy Gate (Tự động làm mờ mặt + Tối ưu Token)")
+        print("   - Phím 'n': Bắt đầu phiên học mới (xoá ngữ cảnh bài cũ) — issue #21")
         print("   - Phím 'm': Bật/Tắt chế độ Tự động xóa/làm mờ mặt (Auto-Anonymize)")
         print("   - Phím 'b': Đổi kiểu che mặt BLUR (Làm mờ Pixelate) / BLACKOUT (Hộp đen)")
         if save_samples:
@@ -492,6 +536,25 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
         else:
             print("   - [Q10] Chế độ mặc định 0 byte ảnh ghi ra đĩa (thêm --save-samples nếu cần lưu mẫu)")
     print("   - Phím 'q': Thoát chương trình.")
+
+    # Hỏi tiếp không cần chụp lại: đọc câu bé gõ trong terminal ở luồng nền, xử lý ở luồng chính.
+    followup_queue: queue.Queue[str] = queue.Queue()
+
+    def _stdin_reader():
+        try:
+            for line in sys.stdin:
+                text = line.strip()
+                if not text:
+                    continue
+                if text in ("q", "quit", "exit"):
+                    break
+                followup_queue.put(text)
+        except Exception:
+            return
+
+    if tutor is not None and sys.stdin is not None and sys.stdin.isatty():
+        threading.Thread(target=_stdin_reader, daemon=True).start()
+        print("💬 Gõ câu hỏi rồi Enter để hỏi tiếp mà KHÔNG cần chụp lại (cùng phiên học, #21).")
 
     while cap.isOpened():
         ok, frame = cap.read()
@@ -541,6 +604,8 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             llm_text = ("AI: dang doc trang vo..." if llm_state["busy"]
                         else f"AI: {llm_state['status']} ({llm_state['latency_ms'] / 1000:.1f}s) - xem console")
             cv2.putText(frame, llm_text, (20, 196), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 2)
+            cv2.putText(frame, f"Phien: {tutor.session_id} ({tutor.turns} luot)", (20, 222),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 200, 200), 1)
 
         _draw_monitor_alerts(frame, alerts, monotonic())
         cv2.imshow("Robot Hoc Tap - Monitor", frame)
@@ -570,6 +635,14 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                 is_page_crop=last_capture_is_page,
             )
             _show_gate_subwindow(privacy_gate, last_captured_target, last_gate_res, subwin_moved)
+        elif enable_gate and key == ord('n'):
+            if tutor is None:
+                print("Chế độ đọc trang vở đang tắt nên không có phiên học để đổi.")
+            else:
+                sid = tutor.start_new_session(reason="manual")
+                last_page_signature = None
+                print(f"[SESSION] {sid} · 0 lượt (phiên mới — đã xoá ngữ cảnh bài cũ)")
+                speaker.say("Mình sang bài mới nhé con.")
         elif enable_gate and key == ord('c'):
             if capture is not None or llm_state["busy"]:
                 print("Robot đang xử lý yêu cầu trước, con đợi một chút nhé.")
@@ -609,6 +682,10 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                 cv2.imwrite(path, save_img)
                 print(f"🚫 [BLOCKED] Đã lưu mẫu bị chặn: {path}")
 
+        # Lượt hỏi tiếp bằng chữ (issue #21): chỉ xử lý khi robot đang rảnh.
+        if tutor is not None and not llm_state["busy"] and not followup_queue.empty():
+            _start_followup(followup_queue.get_nowait(), tutor, publisher, speaker, llm_state)
+
         if capture is None:
             continue
 
@@ -633,6 +710,13 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             continue
         capture = None
         if result and result["is_safe"] and result.get("sanitized_image") is not None:
+            # Đổi sang trang KHÁC thì mở phiên mới để không nhớ lẫn bài cũ (issue #21).
+            if tutor is not None:
+                current_signature = page_signature(result["sanitized_image"])
+                if pages_differ(last_page_signature, current_signature):
+                    sid = tutor.start_new_session(reason="page")
+                    print(f"[SESSION] {sid} · 0 lượt (đổi trang vở)")
+                last_page_signature = current_signature
             optimized = optimize_for_llm(result["sanitized_image"], max_width=1280, jpeg_quality=92)
             llm_state.update(busy=True, status="")
             threading.Thread(
