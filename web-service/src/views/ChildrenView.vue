@@ -1,22 +1,25 @@
 <script setup lang="ts">
 // Trang phụ huynh: tạo hồ sơ con (biệt danh + khối lớp), ghép robot bằng mã ghép, vào lớp bằng mã lớp của giáo viên;
-// mỗi bé có 3 tab: thống kê cảnh báo 7 ngày, bài tập (gõ bài làm của con rồi mới bấm Nộp — chỉ chữ, không ảnh,
-// theo brief), hoạt động gần đây.
+// mỗi bé có 5 tab: thống kê cảnh báo 7 ngày, câu hỏi con đã hỏi robot (kèm câu trả lời), bài tập (gõ bài làm của con
+// rồi mới bấm Nộp — chỉ chữ, không ảnh, theo brief), bầu chọn ban cán sự lớp (bầu thay con), hoạt động gần đây.
 // Phụ huynh chỉ thấy con của mình (backend lọc theo tài khoản).
 import { onMounted, reactive, ref } from 'vue'
-import { Bot, GraduationCap, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
+import { Bot, GraduationCap, MessageCircleQuestion, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
+import ChildElections from '@/components/ChildElections.vue'
 import ChildStatsPanel from '@/components/ChildStatsPanel.vue'
 import { AdminApiError } from '@/api/admin'
 import {
-  childHomework, childStats, createStudent, deleteStudent, isOverdue, joinClass, leaveClass, listStudents, pairRobot,
+  childHomework, childQuestions, childStats, createStudent, deleteStudent, isOverdue, joinClass, leaveClass, listStudents, pairRobot,
   shortDate, shortDateTime, studentEvents, submitHomework, unpairRobot, updateStudent, withdrawHomework,
-  type ChildHomework, type ChildStats, type Student, type StudentEvents,
+  type ChildHomework, type ChildStats, type Student, type StudentEvents, type StudentQuestion,
 } from '@/api/family'
 
-type Tab = 'stats' | 'homework' | 'activity'
+type Tab = 'stats' | 'questions' | 'homework' | 'elections' | 'activity'
 const TABS: { key: Tab; label: string }[] = [
   { key: 'stats', label: 'Thống kê cảnh báo' },
+  { key: 'questions', label: 'Câu hỏi của con' },
   { key: 'homework', label: 'Bài tập' },
+  { key: 'elections', label: 'Bầu chọn' },
   { key: 'activity', label: 'Hoạt động' },
 ]
 
@@ -26,6 +29,8 @@ const children = ref<Student[]>([])
 const activity = ref<Record<number, StudentEvents>>({})
 const stats = ref<Record<number, ChildStats>>({})
 const homework = ref<Record<number, ChildHomework[]>>({})
+const questions = ref<Record<number, StudentQuestion[]>>({})
+const MODE_LABEL: Record<string, string> = { GIAI_TOAN: 'Giải toán', DAY_HOC: 'Học bài', THAC_MAC: 'Thắc mắc' }
 const tab = reactive<Record<number, Tab>>({})
 const loading = ref(true)
 const busy = ref(false)
@@ -43,11 +48,14 @@ async function load() {
   try {
     children.value = await listStudents()
     const results = await Promise.all(
-      children.value.map((c) => Promise.all([studentEvents(c.id, 10), childStats(c.id), childHomework(c.id)])),
+      children.value.map((c) =>
+        Promise.all([studentEvents(c.id, 10), childStats(c.id), childHomework(c.id), childQuestions(c.id)]),
+      ),
     )
     activity.value = Object.fromEntries(children.value.map((c, i) => [c.id, results[i][0]]))
     stats.value = Object.fromEntries(children.value.map((c, i) => [c.id, results[i][1]]))
     homework.value = Object.fromEntries(children.value.map((c, i) => [c.id, results[i][2]]))
+    questions.value = Object.fromEntries(children.value.map((c, i) => [c.id, results[i][3]]))
   } catch (err) {
     notice.value = { kind: 'error', text: errorText(err) }
   } finally {
@@ -256,6 +264,32 @@ onMounted(load)
         <ChildStatsPanel v-if="stats[c.id]" :stats="stats[c.id]" :has-robot="Boolean(c.robot)" />
       </section>
 
+      <section v-else-if="tab[c.id] === 'questions'" class="mt-3" data-part="questions">
+        <ul v-if="questions[c.id]?.length" class="space-y-3">
+          <li v-for="(q, i) in questions[c.id]" :key="i" class="rounded-xl border border-slate-200 p-3 text-sm" data-question>
+            <p class="flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
+              <span>{{ shortDateTime(q.asked_at) }}</span>
+              <span class="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-600">
+                {{ q.source === 'robot' ? 'Hỏi robot' : 'Hỏi bằng chữ' }}{{ MODE_LABEL[q.mode] ? ' · ' + MODE_LABEL[q.mode] : '' }}
+              </span>
+            </p>
+            <p class="mt-1.5 flex gap-2">
+              <MessageCircleQuestion class="mt-0.5 size-4 shrink-0 text-brand-600" />
+              <span class="min-w-0 whitespace-pre-line break-words font-medium">{{ q.question }}</span>
+            </p>
+            <p class="mt-1.5 flex gap-2 rounded-lg bg-slate-50 px-2.5 py-2 text-slate-700">
+              <Bot class="mt-0.5 size-4 shrink-0 text-slate-500" />
+              <span class="min-w-0 whitespace-pre-line break-words">
+                {{ q.status === 'ok' ? q.answer : 'Robot chưa trả lời được (mất kết nối AI).' }}
+              </span>
+            </p>
+          </li>
+        </ul>
+        <p v-else class="text-sm text-slate-400">
+          {{ c.robot ? 'Con chưa hỏi robot câu nào.' : 'Ghép robot để xem các câu con đã hỏi.' }}
+        </p>
+      </section>
+
       <section v-else-if="tab[c.id] === 'homework'" class="mt-3" data-part="homework">
         <ul v-if="homework[c.id]?.length" class="space-y-3">
           <li v-for="h in homework[c.id]" :key="h.id" :data-homework="h.title" :data-status="h.status"
@@ -313,6 +347,10 @@ onMounted(load)
         <p v-else class="text-sm text-slate-400">
           {{ c.classes.length ? 'Giáo viên chưa giao bài tập nào.' : 'Cho con vào lớp (nhập mã lớp ở trên) để nhận bài tập từ giáo viên.' }}
         </p>
+      </section>
+
+      <section v-else-if="tab[c.id] === 'elections'" class="mt-3">
+        <ChildElections :student-id="c.id" :nickname="c.nickname" :has-class="c.classes.length > 0" />
       </section>
 
       <section v-else class="mt-3" data-part="activity">

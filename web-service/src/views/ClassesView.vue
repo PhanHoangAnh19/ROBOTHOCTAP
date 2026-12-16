@@ -2,8 +2,10 @@
 // Trang giáo viên: tạo lớp, gửi mã lớp cho phụ huynh, xem các bé đã vào lớp.
 // Giáo viên chỉ thấy lớp của mình; admin xem được mọi lớp nhưng KHÔNG tạo / sửa / xóa (backend trả 403).
 // Giáo viên giao bài tập cho cả lớp (chữ + link tài liệu, không ảnh), xem bài phụ huynh nộp và viết nhận xét.
+// Giáo viên mở bầu chọn ban cán sự lớp (ElectionsPanel).
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ClipboardList, Copy, GraduationCap, Plus, RefreshCw, RotateCw, Trash2, UserMinus } from 'lucide-vue-next'
+import ElectionsPanel from '@/components/ElectionsPanel.vue'
 import { auth } from '@/stores/auth'
 import { AdminApiError } from '@/api/admin'
 import {
@@ -285,6 +287,8 @@ onMounted(load)
           </ul>
           <p v-else class="mt-2 text-sm text-slate-400">Chưa giao bài tập nào.</p>
         </div>
+
+        <ElectionsPanel :class-id="selected.id" :class-name="selected.name" :read-only="readOnly" class="border-t border-slate-100 pt-4" />
       </section>
     </div>
   </div>

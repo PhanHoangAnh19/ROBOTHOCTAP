@@ -1,0 +1,11 @@
+{
+  "name": "Trợ lý học tập",
+  "short_name": "Trợ lý học tập",
+  "description": "Thống kê học tập của con và thông báo của cô giáo",
+  "lang": "vi",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f1729",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

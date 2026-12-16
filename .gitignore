@@ -8,6 +8,8 @@ __pycache__/
 .env
 .env.*
 !.env.example
+.robot_token
+.robot_identity
 
 # IDE & API Tools
 .vscode/
@@ -46,3 +48,5 @@ videos/
 *.xlsx
 *.xls
 ~$*
+# Token / định danh của các robot chạy thử trên một máy (ROBOT_TOKEN_FILE, ROBOT_IDENTITY_FILE)
+ai/robots/

@@ -8,7 +8,7 @@ from app.common.response import response
 from app.schemas.family import (
     ClassPayload, ClassResponse, FeedbackPayload, HomeworkPayload, HomeworkResponse, JoinPayload, PairPayload,
     StatusResponse, StudentEventsResponse, StudentHomework, StudentPayload, StudentResponse, StudentStatsResponse,
-    SubmitPayload, OverviewResponse,
+    SubmitPayload, OverviewResponse, StudentQuestion,
 )
 from app.services import family_service as service
 
@@ -105,6 +105,11 @@ def submit_homework(student_id: int, homework_id: int, payload: SubmitPayload, c
 @students_router.delete("/{student_id}/homework/{homework_id}", response_model=StatusResponse)
 def withdraw_homework(student_id: int, homework_id: int, connection: Connection, session: Parent):
     return response(service.withdraw_homework(connection, session, student_id, homework_id))
+
+
+@students_router.get("/{student_id}/questions", response_model=list[StudentQuestion])
+def student_questions(student_id: int, connection: Connection, session: Anyone, limit: int = Query(50, ge=1, le=200)):
+    return response(service.student_questions(connection, session, student_id, limit))
 
 
 @students_router.get("/{student_id}/stats", response_model=StudentStatsResponse)

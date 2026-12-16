@@ -13,6 +13,12 @@ export interface Device {
   pair_code: string | null
   /** Biệt danh của bé đang dùng robot (null = chưa ghép) */
   student_nickname: string | null
+  /** Đã cấp token (backend không bao giờ trả lại token) */
+  has_token: boolean
+  /** Lần cuối robot gọi API bằng token (cảnh báo / log câu hỏi / nhịp tim 60 giây) */
+  last_seen_at: string | null
+  /** Robot tự đăng ký lúc bật máy (hiện mã QR trên màn hình), không do admin tạo tay */
+  self_registered: boolean
 }
 
 export interface DevicePayload {
@@ -104,3 +110,20 @@ export const createAccount = (data: { username: string; password: string; role: 
   request<Account>('POST', '/api/v1/accounts', data)
 export const updateAccount = (id: number, data: { role: Role; is_active: boolean }) =>
   request<Account>('PUT', `/api/v1/accounts/${id}`, data)
+
+// ── Mã mời giáo viên (/api/v1/invites): admin tạo link, giáo viên tự đặt tên + mật khẩu ──
+export interface Invite {
+  id: number
+  note: string
+  created_at: string
+  expires_at: string
+  used_at: string | null
+  used_by_username: string | null
+  status: 'active' | 'used' | 'expired'
+}
+
+export const listInvites = () => request<Invite[]>('GET', '/api/v1/invites')
+/** Mã rõ (code) chỉ trả về một lần lúc tạo */
+export const createInvite = (note: string, days: number) =>
+  request<Invite & { code: string }>('POST', '/api/v1/invites', { note, days })
+export const deleteInvite = (id: number) => request('DELETE', `/api/v1/invites/${id}`)
