@@ -54,6 +54,7 @@ try:
     from ai.prompts.llm_socratic import SOCRATIC_SYSTEM_PROMPT
     from ai.utils.image_optimizer import optimize_for_llm
     from ai.utils.runtime_settings import env_threshold
+    from ai.utils.pairing_screen import draw_pairing_overlay
 except ImportError:
     from detectors.posture_math import calculate_shoulder_tilt, calculate_neck_tilt, calculate_head_desk_proxy
     from detectors.face_attention import calculate_ear_single_eye, estimate_head_pose_yaw_pitch
@@ -70,6 +71,7 @@ except ImportError:
     from prompts.llm_socratic import SOCRATIC_SYSTEM_PROMPT
     from utils.image_optimizer import optimize_for_llm
     from utils.runtime_settings import env_threshold
+    from utils.pairing_screen import draw_pairing_overlay
 
 PAGE_MODE = "DAY_HOC"  # Chế độ gợi mở Socratic cho bài trên trang vở
 DEFAULT_PAGE_QUESTION = "Con đang làm bài trên trang vở này, Robot gợi ý giúp con từng bước nhé."
@@ -408,6 +410,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
 
     # Đọc ngưỡng cảnh báo từ API /api/v1/settings của BE (fallback an toàn: 10s, 120s, 3s)
     publisher = BackendEventPublisher()
+    publisher.start_heartbeat()
     cfg = publisher.fetch_settings(default_bad_threshold=10.0, default_cooldown=120.0, default_debounce=3.0)
     bad_thresh = cfg["posture_bad_threshold_seconds"]
     cooldown_sec = cfg["reminder_cooldown_seconds"]
@@ -541,6 +544,11 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             llm_text = ("AI: dang doc trang vo..." if llm_state["busy"]
                         else f"AI: {llm_state['status']} ({llm_state['latency_ms'] / 1000:.1f}s) - xem console")
             cv2.putText(frame, llm_text, (20, 196), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 2)
+
+        # Robot chưa ghép với bé nào -> hiện mã QR ghép trên màn hình (tự biến mất khi đã nhận token)
+        pairing = getattr(publisher, "pairing_screen", None)
+        if isinstance(pairing, dict):
+            draw_pairing_overlay(frame, pairing)
 
         _draw_monitor_alerts(frame, alerts, monotonic())
         cv2.imshow("Robot Hoc Tap - Monitor", frame)

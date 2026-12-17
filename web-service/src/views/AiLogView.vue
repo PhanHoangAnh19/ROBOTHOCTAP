@@ -100,7 +100,7 @@ const sourceInfo = computed(() => {
         note: 'Câu hỏi và câu trả lời là dữ liệu thật từ GET /events. Backend chưa lưu token và độ trễ, nên token được ước tính (1 từ ≈ 1.6 token, giống llm_socratic.py) và chưa có biểu đồ độ trễ. Khi nhóm BE có API GET /llm-logs, trang tự chuyển sang số liệu thật.',
       }
     default:
-      return { badge: 'Dữ liệu mẫu', cls: 'bg-amber-50 text-amber-700', note: 'Backend chưa chạy — đang hiển thị dữ liệu mẫu.' }
+      return { badge: 'Chưa kết nối backend', cls: 'bg-slate-100 text-slate-600', note: 'Backend chưa chạy — chưa có số liệu. Bật backend rồi tải lại trang.' }
   }
 })
 
@@ -284,7 +284,7 @@ const fmtDate = (d: string) => d.split('-').reverse().join('/')
           <ul class="mt-3 space-y-2.5">
             <li v-for="l in lessonsSorted.slice(0, 5)" :key="l.id" class="rounded-lg bg-slate-50 px-3 py-2">
               <p class="truncate text-sm font-medium">{{ l.summary }}</p>
-              <p class="text-xs text-slate-500">{{ l.subject }} · {{ fmtDate(l.date) }} · {{ l.received }} em đã nhận</p>
+              <p class="text-xs text-slate-500">{{ l.subject }} · {{ fmtDate(l.date) }} · {{ l.sendTo === 'class' ? `Lớp ${l.className ?? ''}` : 'Tất cả học sinh' }}</p>
             </li>
           </ul>
         </section>

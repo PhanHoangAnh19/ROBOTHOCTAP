@@ -73,19 +73,27 @@ Mỗi sự kiện chỉ có `id`, `timestamp` (`YYYY-MM-DD HH:MM:SS`), `event_ty
 
 ## API quản trị và API có phiên bản
 
-| Method | URL dưới `/api/v1` | Xác thực |
-|---|---|---|
-| GET | `/health` | Công khai |
-| POST | `/auth/login` | JSON `username`, `password` |
-| POST | `/auth/refresh` | JSON `refresh_token` |
-| POST | `/auth/logout` | Bearer access JWT |
-| GET, POST | `/devices`, `/providers`, `/prompts` | Bearer access JWT |
-| GET, PUT, DELETE | `/devices/{id}`, `/providers/{id}`, `/prompts/{id}` | Bearer access JWT |
-| POST, DELETE | `/devices/{id}/token` | Bearer access JWT |
-| POST | `/providers/{id}/test` | Bearer access JWT |
-| POST | `/sensor-event`, `/ask-ai`, `/llm-log` | Bearer token robot |
-| GET | `/events`, `/stats`, `/llm-logs` | Bearer access JWT |
-| GET, PUT | `/settings` | Bearer access JWT |
+| Method | URL dưới `/api/v1` | Xác thực | Vai trò được phép |
+|---|---|---|---|
+| GET | `/health` | Công khai | — |
+| POST | `/auth/login` | JSON `username`, `password` | — |
+| POST | `/auth/refresh` | JSON `refresh_token` | — |
+| POST | `/auth/logout` | Bearer access JWT | mọi vai trò |
+| GET | `/auth/me` | Bearer access JWT | mọi vai trò → `{"id", "username", "role"}` |
+| GET, POST, PUT, DELETE | `/devices`, `/devices/{id}`, `/devices/{id}/token` | Bearer access JWT | `admin` |
+| GET, POST, PUT, DELETE | `/providers`, `/providers/{id}`, `POST /providers/{id}/test` | Bearer access JWT | `admin` |
+| GET, POST, PUT, DELETE | `/prompts`, `/prompts/{id}` | Bearer access JWT | `admin`, `giao_vien` |
+| GET | `/settings` | Bearer access JWT | mọi vai trò |
+| PUT | `/settings` | Bearer access JWT | `admin`, `giao_vien` |
+| GET | `/events`, `/stats`, `/llm-logs` | Bearer access JWT | mọi vai trò |
+| POST | `/sensor-event`, `/ask-ai`, `/llm-log` | Bearer token robot | — |
+
+### Vai trò tài khoản
+Ba vai trò: `admin`, `giao_vien`, `phu_huynh` (cột `admin_accounts.account_role`). Tài khoản tạo
+trước khi có cột này tự là `admin`. Sai vai trò → **403** `{"detail": "Không có quyền truy cập", "code": "forbidden"}`.
+Access token có claim `role` để giao diện đọc nhanh, nhưng **quyền luôn đọc từ database ở mỗi request**:
+đổi vai trò có hiệu lực ngay với token đang dùng. Giao diện nên gọi `GET /api/v1/auth/me` sau khi
+đăng nhập và mỗi lần tải lại trang. Chưa gắn phụ huynh với học sinh cụ thể (chưa có bảng học sinh).
 
 Các API danh sách quản trị nhận `limit` (1–100, mặc định 50) và `offset` (≥0).
 PUT thay toàn bộ dữ liệu nhập. Schema đầy đủ có trong `/docs`.
@@ -97,9 +105,11 @@ Tạo `JWT_SECRET` và `PROVIDER_ENCRYPTION_KEY` bằng các lệnh sau rồi đ
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 python scripts/seed_admin.py --username admin
+python scripts/seed_admin.py --username co_lan --role giao_vien
+python scripts/seed_admin.py --username me_an --role phu_huynh
 ```
 
-Script nhập mật khẩu ẩn và không có mật khẩu mặc định. JWT_SECRET cần ít nhất
+Script nhập mật khẩu ẩn và không có mật khẩu mặc định; `--role` mặc định là `admin`. JWT_SECRET cần ít nhất
 32 ký tự; khi chưa cấu hình, API auth trả 503, các API cũ vẫn sử dụng được.
 Refresh token được xoay sau mỗi lần dùng; logout thu hồi cả phiên và access JWT.
 Token robot chỉ trả rõ khi cấp, trong DB chỉ lưu SHA-256; cấp lại thay token cũ,
@@ -112,8 +122,8 @@ Chỉ một provider được active tại một thời điểm; tắt provider 
 
 | Method | URL | Xác thực |
 |---|---|---|
-| GET | `/api/v1/settings` | Bearer access JWT |
-| PUT | `/api/v1/settings` | Bearer access JWT |
+| GET | `/api/v1/settings` | Bearer access JWT (mọi vai trò) |
+| PUT | `/api/v1/settings` | Bearer access JWT (`admin`, `giao_vien`) |
 
 GET trả toàn bộ cấu hình dạng `{key: value}`.
 PUT nhận JSON object `{key: value}`, cập nhật bằng upsert, trả lại toàn bộ cấu hình.
