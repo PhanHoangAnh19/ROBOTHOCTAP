@@ -150,7 +150,7 @@ CREATE TABLE IF NOT EXISTS announcements (
     author_account_id BIGINT NOT NULL CONSTRAINT fk_announcements_author
         REFERENCES admin_accounts(account_id) ON DELETE CASCADE,
     audience TEXT NOT NULL CONSTRAINT chk_announcements_audience
-        CHECK (audience IN ('lop', 'tat_ca', 'giao_vien', 'phu_huynh', 'giao_vien_lop')),
+        CHECK (audience IN ('lop', 'tat_ca', 'giao_vien', 'phu_huynh', 'giao_vien_lop', 'rieng')),
     class_id BIGINT CONSTRAINT fk_announcements_class REFERENCES classes(class_id) ON DELETE CASCADE,
     student_id BIGINT CONSTRAINT fk_announcements_student REFERENCES students(student_id) ON DELETE CASCADE,
     category TEXT NOT NULL CONSTRAINT chk_announcements_category
@@ -162,10 +162,10 @@ CREATE TABLE IF NOT EXISTS announcements (
     replied_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT chk_announcements_class CHECK ((audience IN ('lop', 'giao_vien_lop')) = (class_id IS NOT NULL)),
-    CONSTRAINT chk_announcements_student CHECK ((audience = 'giao_vien_lop') = (student_id IS NOT NULL))
+    CONSTRAINT chk_announcements_student CHECK ((audience IN ('giao_vien_lop', 'rieng')) = (student_id IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS idx_announcements_class ON announcements (class_id) WHERE class_id IS NOT NULL;
--- Nâng cấp bảng đã tạo trước khi có tin nhắn phụ huynh -> giáo viên (giữ nguyên thông báo cũ).
+-- Nâng cấp bảng đã tạo trước khi có tin nhắn phụ huynh -> giáo viên / tin gửi riêng 'rieng' (giữ nguyên thông báo cũ).
 ALTER TABLE announcements ADD COLUMN IF NOT EXISTS student_id BIGINT
     CONSTRAINT fk_announcements_student REFERENCES students(student_id) ON DELETE CASCADE;
 ALTER TABLE announcements ADD COLUMN IF NOT EXISTS absent_date DATE;
@@ -173,7 +173,7 @@ ALTER TABLE announcements ADD COLUMN IF NOT EXISTS reply_text TEXT;
 ALTER TABLE announcements ADD COLUMN IF NOT EXISTS replied_at TIMESTAMPTZ;
 ALTER TABLE announcements DROP CONSTRAINT IF EXISTS chk_announcements_audience;
 ALTER TABLE announcements ADD CONSTRAINT chk_announcements_audience
-    CHECK (audience IN ('lop', 'tat_ca', 'giao_vien', 'phu_huynh', 'giao_vien_lop'));
+    CHECK (audience IN ('lop', 'tat_ca', 'giao_vien', 'phu_huynh', 'giao_vien_lop', 'rieng'));
 ALTER TABLE announcements DROP CONSTRAINT IF EXISTS chk_announcements_category;
 ALTER TABLE announcements ADD CONSTRAINT chk_announcements_category
     CHECK (category IN ('nghi_hoc', 'day_bu', 'hoc_online', 'bai_tap', 'khac', 'xin_nghi'));
@@ -182,7 +182,7 @@ ALTER TABLE announcements ADD CONSTRAINT chk_announcements_class
     CHECK ((audience IN ('lop', 'giao_vien_lop')) = (class_id IS NOT NULL));
 ALTER TABLE announcements DROP CONSTRAINT IF EXISTS chk_announcements_student;
 ALTER TABLE announcements ADD CONSTRAINT chk_announcements_student
-    CHECK ((audience = 'giao_vien_lop') = (student_id IS NOT NULL));
+    CHECK ((audience IN ('giao_vien_lop', 'rieng')) = (student_id IS NOT NULL));
 ALTER TABLE announcements DROP CONSTRAINT IF EXISTS chk_announcements_reply;
 ALTER TABLE announcements ADD CONSTRAINT chk_announcements_reply CHECK (char_length(reply_text) <= 1000);
 CREATE TABLE IF NOT EXISTS announcement_reads (
@@ -192,4 +192,61 @@ CREATE TABLE IF NOT EXISTS announcement_reads (
         REFERENCES admin_accounts(account_id) ON DELETE CASCADE,
     read_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (announcement_id, account_id)
+);
+-- Mã mời giáo viên: admin tạo link mời (có hạn, dùng một lần); giáo viên mở link tự đặt tên + mật khẩu.
+-- Chỉ lưu bản băm của mã (giống token robot), mã rõ chỉ hiện một lần lúc tạo.
+CREATE TABLE IF NOT EXISTS teacher_invites (
+    invite_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    code_digest TEXT NOT NULL CONSTRAINT idx_teacher_invites_code UNIQUE,
+    note TEXT NOT NULL DEFAULT '' CONSTRAINT chk_teacher_invites_note CHECK (char_length(note) <= 60),
+    created_by BIGINT CONSTRAINT fk_teacher_invites_creator REFERENCES admin_accounts(account_id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMPTZ NOT NULL,
+    used_by BIGINT CONSTRAINT fk_teacher_invites_user REFERENCES admin_accounts(account_id) ON DELETE SET NULL,
+    used_at TIMESTAMPTZ
+);
+-- Ngày tạo tài khoản: tài khoản tạo SAU một thông báo thì không nhận thông báo cũ đó.
+-- Tài khoản có từ trước khi thêm cột để trống (NULL) = vẫn thấy mọi thông báo như trước.
+ALTER TABLE admin_accounts ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ;
+ALTER TABLE admin_accounts ALTER COLUMN created_at SET DEFAULT CURRENT_TIMESTAMP;
+-- Lần cuối robot gọi API bằng token (cảnh báo, log câu hỏi, nhịp tim 60 giây): trang Quản trị tô sáng robot đang chạy.
+ALTER TABLE robots ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ;
+-- Robot tự đăng ký: robot tự sinh bí mật lần đầu bật máy, backend chỉ lưu bản băm. Chỉ robot giữ bí mật này mới
+-- nhận được token (người khác nhìn thấy mã ghép trên màn hình robot cũng không lấy token được).
+ALTER TABLE robots ADD COLUMN IF NOT EXISTS register_digest TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_robots_register_digest ON robots (register_digest) WHERE register_digest IS NOT NULL;
+-- Câu hỏi bé hỏi robot (chụp trang vở / sau này hỏi bằng giọng nói) gắn với robot và bé để phụ huynh xem lại.
+ALTER TABLE llm_call_logs ADD COLUMN IF NOT EXISTS robot_id BIGINT;
+ALTER TABLE llm_call_logs ADD COLUMN IF NOT EXISTS student_id BIGINT;
+CREATE INDEX IF NOT EXISTS idx_llm_call_logs_student ON llm_call_logs (student_id, llm_log_id) WHERE student_id IS NOT NULL;
+-- Bầu chọn ban cán sự lớp: giáo viên tạo cuộc bầu chọn cho lớp mình với các chức danh tự đặt
+-- (lớp trưởng, lớp phó...), thêm / xóa chức danh tùy ý. Ứng viên là các bé trong lớp (biệt danh).
+-- Phụ huynh bỏ phiếu thay con: mỗi bé một phiếu cho mỗi chức danh, đổi được khi còn mở.
+-- Phiếu kín: giáo viên chỉ thấy số phiếu, không thấy ai bầu ai; phụ huynh thấy kết quả khi đã đóng.
+CREATE TABLE IF NOT EXISTS elections (
+    election_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    class_id BIGINT NOT NULL CONSTRAINT fk_elections_class REFERENCES classes(class_id) ON DELETE CASCADE,
+    title TEXT NOT NULL CONSTRAINT chk_elections_title CHECK (char_length(title) BETWEEN 1 AND 80),
+    status TEXT NOT NULL DEFAULT 'open' CONSTRAINT chk_elections_status CHECK (status IN ('open', 'closed')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    closed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_elections_class ON elections (class_id, election_id);
+CREATE TABLE IF NOT EXISTS election_positions (
+    position_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    election_id BIGINT NOT NULL CONSTRAINT fk_election_positions_election
+        REFERENCES elections(election_id) ON DELETE CASCADE,
+    name TEXT NOT NULL CONSTRAINT chk_election_positions_name CHECK (char_length(name) BETWEEN 1 AND 40),
+    sort_order INT NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_election_positions_name ON election_positions (election_id, lower(name));
+CREATE TABLE IF NOT EXISTS election_votes (
+    position_id BIGINT NOT NULL CONSTRAINT fk_election_votes_position
+        REFERENCES election_positions(position_id) ON DELETE CASCADE,
+    voter_student_id BIGINT NOT NULL CONSTRAINT fk_election_votes_voter
+        REFERENCES students(student_id) ON DELETE CASCADE,
+    candidate_student_id BIGINT NOT NULL CONSTRAINT fk_election_votes_candidate
+        REFERENCES students(student_id) ON DELETE CASCADE,
+    voted_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (position_id, voter_student_id)
 );

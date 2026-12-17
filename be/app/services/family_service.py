@@ -280,6 +280,19 @@ def student_stats(connection, session, student_id, days=7):
 
 # ── Tổng quan lớp cho giáo viên (số liệu thật, thay dữ liệu mẫu) ───────────
 _QA = re.compile(r"^Hỏi:\s*(.*?)\s*➔\s*Đáp:", re.S)
+_QA_FULL = re.compile(r"^Hỏi:\s*(.*?)\s*➔\s*Đáp:\s*(.*)$", re.S)
+
+
+def student_questions(connection, session, student_id, limit=50):
+    """Câu hỏi của bé và câu trả lời của robot (phụ huynh của bé, giáo viên lớp bé, admin)."""
+    _can_view_student(connection, session, student_id)
+    items = []
+    for row in repo.student_questions(connection, student_id, limit):
+        if row["answer"] is None:  # learning_events: "Hỏi: ... ➔ Đáp: ..."
+            match = _QA_FULL.match(row["question"])
+            row["question"], row["answer"] = (match.group(1), match.group(2)) if match else (row["question"], "")
+        items.append(row)
+    return items
 
 
 def overview(connection, session, class_id=None, days=7):

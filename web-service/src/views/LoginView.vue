@@ -101,6 +101,13 @@ async function submit() {
       >
         {{ loading ? 'Đang đăng nhập...' : 'Đăng nhập' }}
       </button>
+
+      <!-- Phụ huynh mới (vd vừa quét mã QR trên robot) tự tạo tài khoản; giữ nguyên trang cần quay lại -->
+      <p class="mt-4 text-center text-sm text-slate-500">
+        Phụ huynh chưa có tài khoản?
+        <RouterLink :to="{ path: '/dang-ky', query: route.query }" class="font-medium text-brand-600 underline">Tạo tài khoản</RouterLink>
+      </p>
+      <p class="mt-1 text-center text-xs text-slate-400">Giáo viên: mở link mời nhà trường gửi để tạo tài khoản.</p>
     </form>
   </div>
 </template>

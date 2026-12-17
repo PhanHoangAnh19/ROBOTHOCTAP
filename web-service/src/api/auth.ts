@@ -39,6 +39,10 @@ async function toAuthError(res: Response): Promise<AuthError> {
     // Không phải JSON (vd proxy của Vite trả lỗi khi backend tắt)
   }
   if (res.status === 401) return new AuthError('Tên đăng nhập hoặc mật khẩu không đúng', 401)
+  if (res.status === 400 && code === 'invalid')
+    return new AuthError('Link mời không hợp lệ, đã được dùng hoặc đã hết hạn. Hãy xin admin link mới.', 400)
+  if (res.status === 409) return new AuthError('Tên đăng nhập này đã có người dùng, hãy chọn tên khác', 409)
+  if (res.status === 403) return new AuthError('Đăng ký đang tắt, hãy liên hệ nhà trường để được cấp tài khoản', 403)
   if (res.status === 422) return new AuthError('Vui lòng nhập đủ tên đăng nhập và mật khẩu', 422)
   if (res.status === 503 && code === 'unavailable')
     return new AuthError('Hệ thống đăng nhập chưa sẵn sàng, liên hệ nhóm BE', 503)
@@ -66,6 +70,23 @@ async function post<T>(url: string, body: unknown, accessToken?: string): Promis
 
 export function loginRequest(username: string, password: string): Promise<Tokens> {
   return post<Tokens>('/api/v1/auth/login', { username, password })
+}
+
+/** Tự đăng ký, trả token như đăng nhập. Có mã mời giáo viên -> giáo viên; không có -> phụ huynh. */
+export function registerRequest(username: string, password: string, inviteCode?: string): Promise<Tokens> {
+  return post<Tokens>('/api/v1/auth/register', { username, password, ...(inviteCode ? { invite_code: inviteCode } : {}) })
+}
+
+/** Kiểm tra link mời giáo viên còn dùng được không (không cần đăng nhập) */
+export async function checkInvite(code: string): Promise<boolean> {
+  try {
+    const res = await fetch(`/api/v1/invites/check?code=${encodeURIComponent(code)}`)
+    if (!res.ok) return false
+    const body = await res.json()
+    return Boolean((body?.data ?? body)?.valid)
+  } catch {
+    return false
+  }
 }
 
 export function refreshRequest(refreshToken: string): Promise<Tokens> {

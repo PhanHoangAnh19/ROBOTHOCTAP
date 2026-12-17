@@ -240,3 +240,24 @@ def test_class_overview_uses_real_data_in_scope(client, db, admin):
     assert client.get(f"/api/v1/overview?class_id={klass['id']}", headers=other_teacher).status_code == 404
     assert client.get(f"/api/v1/overview?class_id={other['id']}", headers=other_teacher).json()["students"] == []
     assert client.get("/api/v1/overview", headers=parent).status_code == 403
+
+
+def test_parent_sees_child_questions_from_robot(client, db, admin):
+    admin_h, _ = admin
+    parent, other_parent, teacher = login_as(client, db, "phu_huynh"), login_as(client, db, "phu_huynh"), login_as(client, db, "giao_vien")
+    robot, robot_h = make_robot(client, admin_h)
+    code = client.get(f"/api/v1/devices/{robot['id']}", headers=admin_h).json()["pair_code"]
+    child = client.post("/api/v1/students", headers=parent, json={"nickname": "Bin", "grade": 2}).json()
+    client.post(f"/api/v1/students/{child['id']}/robot", headers=parent, json={"pair_code": code})
+
+    # Robot chụp trang vở, tự gọi AI rồi báo log (kèm token) -> gắn với bé
+    log = {"mode": "DAY_HOC", "question": "Bài 3 làm sao ạ?", "answer": "Con thử đếm lại nhé.", "status": "ok"}
+    assert client.post("/api/v1/llm-log", headers=robot_h, json=log).status_code == 200
+    assert client.post("/llm-log", json={**log, "question": "Không token"}).status_code == 200  # không gắn ai
+    items = client.get(f"/api/v1/students/{child['id']}/questions", headers=parent).json()
+    assert [(q["source"], q["question"], q["answer"]) for q in items] == [("robot", "Bài 3 làm sao ạ?", "Con thử đếm lại nhé.")]
+    assert client.get(f"/api/v1/students/{child['id']}/stats", headers=parent).json()["totals"]["ai"] == 1
+    # Không phải phụ huynh của bé / giáo viên không dạy bé -> 404
+    assert client.get(f"/api/v1/students/{child['id']}/questions", headers=other_parent).status_code == 404
+    assert client.get(f"/api/v1/students/{child['id']}/questions", headers=teacher).status_code == 404
+    assert client.get(f"/api/v1/students/{child['id']}/questions", headers=admin_h).status_code == 200

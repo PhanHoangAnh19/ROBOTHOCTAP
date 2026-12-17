@@ -241,7 +241,9 @@ def student_stats(connection, student_id, days, timezone_name):
         "  COUNT(e.event_id) FILTER (WHERE e.event_kind = 'TU_THE_VAI') AS shoulder, "
         "  COUNT(e.event_id) FILTER (WHERE e.event_kind = 'KHOANG_CACH_MAT') AS distance, "
         "  COUNT(e.event_id) FILTER (WHERE e.event_kind = 'MAT_TAP_TRUNG') AS attention, "
-        "  COUNT(e.event_id) FILTER (WHERE e.event_kind IN ('GIAI_TOAN', 'DAY_HOC', 'THAC_MAC')) AS ai "
+        "  COUNT(e.event_id) FILTER (WHERE e.event_kind IN ('GIAI_TOAN', 'DAY_HOC', 'THAC_MAC')) "
+        "  + (SELECT COUNT(*) FROM llm_call_logs l WHERE l.student_id = %(sid)s AND l.call_source = 'edge' "
+        "     AND (l.occurred_at AT TIME ZONE %(tz)s)::date = d.day) AS ai "
         "FROM d LEFT JOIN learning_events e ON e.student_id = %(sid)s "
         "  AND (e.occurred_at AT TIME ZONE %(tz)s)::date = d.day "
         "GROUP BY d.day ORDER BY d.day",
@@ -300,4 +302,20 @@ def overview_ai_details(connection, student_ids, days, timezone_name):
         "WHERE e.student_id = ANY(%(ids)s) AND e.event_kind IN ('GIAI_TOAN', 'DAY_HOC', 'THAC_MAC') "
         "AND (e.occurred_at AT TIME ZONE %(tz)s)::date >= (now() AT TIME ZONE %(tz)s)::date - (%(days)s - 1)",
         {"tz": timezone_name, "days": days, "ids": student_ids},
+    ).fetchall()
+
+
+def student_questions(connection, student_id, limit):
+    """Câu hỏi bé hỏi robot: hỏi bằng chữ (/ask-ai, lưu ở learning_events) + chụp trang vở / giọng nói
+    (robot tự gọi AI rồi báo /llm-log). Log 'server' của /ask-ai trùng với learning_events nên bỏ."""
+    return connection.execute(
+        "SELECT * FROM ("
+        "  SELECT l.occurred_at AS asked_at, 'robot' AS source, l.learning_mode AS mode, "
+        "         l.question_text AS question, l.answer_text AS answer, l.call_status AS status "
+        "  FROM llm_call_logs l WHERE l.student_id = %(sid)s AND l.call_source = 'edge' "
+        "  UNION ALL "
+        "  SELECT e.occurred_at, 'hoi_dap', e.event_kind, e.event_detail, NULL, 'ok' "
+        "  FROM learning_events e WHERE e.student_id = %(sid)s AND e.event_kind IN ('GIAI_TOAN', 'DAY_HOC', 'THAC_MAC')"
+        ") q ORDER BY asked_at DESC LIMIT %(limit)s",
+        {"sid": student_id, "limit": limit},
     ).fetchall()

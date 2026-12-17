@@ -190,3 +190,17 @@ export const warningCount = (s: StatCounts) => s.neck + s.shoulder + s.distance 
 export const WARNING_THRESHOLD = 10
 export const needsAttention = (s: OverviewStudent) =>
   warningCount(s) >= WARNING_THRESHOLD || s.homework_submitted < s.homework_total
+
+// ── Câu hỏi bé hỏi robot (chụp trang vở / hỏi bằng chữ) và câu trả lời ──
+export interface StudentQuestion {
+  asked_at: string
+  /** robot: chụp trang vở / giọng nói (robot tự gọi AI); hoi_dap: hỏi bằng chữ qua backend */
+  source: 'robot' | 'hoi_dap'
+  mode: string
+  question: string
+  answer: string
+  status: string
+}
+
+export const childQuestions = (studentId: number, limit = 30) =>
+  request<StudentQuestion[]>('GET', `/api/v1/students/${studentId}/questions?limit=${limit}`)

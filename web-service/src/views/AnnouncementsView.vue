@@ -1,13 +1,14 @@
 <script setup lang="ts">
 // Thông báo & tin nhắn.
 // - Phụ huynh: đọc thông báo của lớp con đang học và của nhà trường; gửi đơn xin nghỉ học / nhắn cô giáo của lớp con.
-// - Giáo viên: viết thông báo cho lớp mình (nghỉ học, dạy bù, học online, bài tập...), đọc thông báo của admin,
+// - Giáo viên: viết thông báo cho lớp mình (nghỉ học, dạy bù, học online, bài tập...) hoặc gửi riêng phụ huynh
+//   từng bé (tìm theo tên bé), đọc thông báo của admin,
 //   đọc và trả lời tin nhắn / đơn xin nghỉ của phụ huynh trong lớp.
 // - Admin: viết cho tất cả / riêng giáo viên / riêng phụ huynh / một lớp; xem mọi tin.
 // Chỉ chữ, không ảnh (brief: dashboard không nhận ảnh).
 import { computed, onMounted, reactive, ref } from 'vue'
 import {
-  CalendarOff, CalendarPlus, CalendarX, ClipboardList, Megaphone, MessageSquare, RefreshCw, Send, Trash2, Video,
+  CalendarOff, CalendarPlus, CalendarX, ClipboardList, Megaphone, MessageSquare, RefreshCw, Search, Send, Trash2, Video, X,
 } from 'lucide-vue-next'
 import { AdminApiError } from '@/api/admin'
 import { ROLE_LABEL } from '@/api/auth'
@@ -57,7 +58,24 @@ const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000
 
 /** Ô "Gửi tới" của giáo viên / admin: 'class:<id>' hoặc một nhóm của admin */
 const form = reactive({ category: 'nghi_hoc' as AnnouncementCategory, target: '', title: '', body: '' })
-const canSend = computed(() => !busy.value && form.target !== '' && form.title.trim() !== '')
+/** Gửi riêng: các bé đã chọn (tìm theo biệt danh trong lớp của giáo viên; admin: mọi bé) */
+const allStudents = ref<Student[]>([])
+const picked = ref<Student[]>([])
+const studentQuery = ref('')
+const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().trim()
+const studentMatches = computed(() => {
+  const q = fold(studentQuery.value)
+  if (!q) return []
+  const chosen = new Set(picked.value.map((s) => s.id))
+  return allStudents.value.filter((s) => !chosen.has(s.id) && fold(s.nickname).includes(q)).slice(0, 8)
+})
+function pickStudent(s: Student) {
+  picked.value = [...picked.value, s]
+  studentQuery.value = ''
+}
+const canSend = computed(
+  () => !busy.value && form.target !== '' && form.title.trim() !== '' && (form.target !== 'rieng' || picked.value.length > 0),
+)
 
 /** Phụ huynh: chọn "con – lớp", loại tin, ngày nghỉ, nội dung */
 const parentForm = reactive({ kind: 'xin_nghi' as 'xin_nghi' | 'khac', pick: '', date: today(), body: '' })
@@ -77,6 +95,7 @@ const fullDate = (d: string) => `${shortDate(d)}/${d.slice(0, 4)}`
 
 function targetLabel(a: Announcement) {
   if (a.audience === 'giao_vien_lop') return `Giáo viên lớp ${a.class_name}`
+  if (a.audience === 'rieng') return `Riêng phụ huynh bé ${a.student_nickname}`
   return a.audience === 'lop' ? `Lớp ${a.class_name}` : AUDIENCE_LABEL[a.audience]
 }
 
@@ -94,11 +113,12 @@ async function load() {
     const [list, cls, kids] = await Promise.all([
       listAnnouncements(),
       isParent.value ? Promise.resolve([]) : listClasses(),
-      isParent.value ? listStudents() : Promise.resolve([]),
+      listStudents(),
     ])
     items.value = list
     classes.value = cls
-    children.value = kids
+    if (isParent.value) children.value = kids
+    else allStudents.value = kids
     if (!form.target) form.target = isAdmin.value ? 'tat_ca' : cls.length ? `class:${cls[0].id}` : ''
     if (!parentForm.pick && childClassOptions.value.length) parentForm.pick = childClassOptions.value[0].value
     freshIds.value = new Set([...freshIds.value, ...list.filter((a) => !a.is_read).map((a) => a.id)])
@@ -125,6 +145,7 @@ async function run(action: () => Promise<void>) {
 
 function send() {
   if (!canSend.value) return
+  if (form.target === 'rieng') return sendPrivate()
   const isClass = form.target.startsWith('class:')
   return run(async () => {
     const created = await createAnnouncement({
@@ -138,6 +159,24 @@ function send() {
     form.title = ''
     form.body = ''
     notice.value = { kind: 'ok', text: `Đã gửi thông báo tới ${targetLabel(created).toLowerCase()}` }
+  })
+}
+
+/** Gửi riêng: mỗi bé một thông báo, chỉ phụ huynh của bé đó thấy */
+function sendPrivate() {
+  const targets = picked.value
+  return run(async () => {
+    for (const s of targets) {
+      const created = await createAnnouncement({
+        category: form.category, audience: 'rieng', class_id: null, student_id: s.id,
+        title: form.title.trim(), body: form.body.trim(),
+      })
+      items.value = [created, ...items.value]
+    }
+    form.title = ''
+    form.body = ''
+    picked.value = []
+    notice.value = { kind: 'ok', text: `Đã gửi riêng cho phụ huynh ${targets.map((s) => 'bé ' + s.nickname).join(', ')}` }
   })
 }
 
@@ -278,8 +317,41 @@ onMounted(load)
             <option v-for="c in classes" :key="c.id" :value="`class:${c.id}`">
               Phụ huynh lớp {{ c.name }} ({{ c.student_count }} bé){{ isAdmin ? ` · GV ${c.teacher_username}` : '' }}
             </option>
+            <option value="rieng">Riêng phụ huynh từng bé (tìm theo tên bé)</option>
           </select>
         </label>
+
+        <!-- Gửi riêng: tìm bé theo biệt danh, chọn một hoặc nhiều bé -->
+        <div v-if="form.target === 'rieng'" data-part="private">
+          <span class="text-xs font-medium text-slate-500">Gửi riêng cho phụ huynh của</span>
+          <div v-if="picked.length" class="mt-1.5 flex flex-wrap gap-1.5">
+            <span v-for="s in picked" :key="s.id" :data-picked="s.nickname"
+              class="flex items-center gap-1 rounded-full bg-brand-50 py-0.5 pl-2.5 pr-1 text-sm text-brand-700">
+              Bé {{ s.nickname }}
+              <button type="button" class="rounded-full p-0.5 hover:bg-brand-100" :aria-label="`Bỏ bé ${s.nickname}`"
+                @click="picked = picked.filter((x) => x.id !== s.id)"><X class="size-3.5" /></button>
+            </span>
+          </div>
+          <div class="relative mt-1.5">
+            <Search class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+            <input v-model="studentQuery" data-field="student-search" autocomplete="off"
+              :placeholder="allStudents.length ? 'Gõ tên bé, vd Bin' : 'Lớp của bạn chưa có bé nào'"
+              :disabled="!allStudents.length" aria-label="Tìm bé theo tên"
+              class="block w-full rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-sm outline-none focus:border-brand-500 disabled:bg-slate-50"
+              @keydown.enter.prevent="studentMatches[0] && pickStudent(studentMatches[0])" />
+            <ul v-if="studentMatches.length" role="listbox"
+              class="absolute inset-x-0 top-full z-10 mt-1 max-h-60 overflow-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+              <li v-for="s in studentMatches" :key="s.id" role="option" :aria-selected="false" :data-match="s.nickname">
+                <button type="button" class="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-sm hover:bg-slate-50"
+                  @click="pickStudent(s)">
+                  <span>Bé <b>{{ s.nickname }}</b></span>
+                  <span class="truncate text-xs text-slate-400">{{ s.classes.map((c) => 'lớp ' + c.name).join(', ') || 'chưa vào lớp' }}</span>
+                </button>
+              </li>
+            </ul>
+            <p v-else-if="studentQuery.trim()" class="mt-1 text-xs text-slate-400">Không tìm thấy bé nào tên "{{ studentQuery }}".</p>
+          </div>
+        </div>
         <label class="block">
           <span class="text-xs font-medium text-slate-500">Tiêu đề</span>
           <input v-model="form.title" maxlength="120" data-field="title" placeholder="vd: Lớp nghỉ học thứ Sáu 19/12"

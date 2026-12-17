@@ -1,5 +1,7 @@
 # Tầng service: thông báo và tin nhắn.
-# - Giáo viên gửi thông báo cho lớp của mình; admin gửi cho tất cả / giáo viên / phụ huynh / một lớp.
+# - Giáo viên gửi thông báo cho lớp của mình hoặc riêng phụ huynh một bé trong lớp;
+#   admin gửi cho tất cả / giáo viên / phụ huynh / một lớp / riêng phụ huynh một bé.
+# - Tài khoản tạo sau một thông báo thì không nhận thông báo cũ đó.
 # - Phụ huynh gửi đơn xin nghỉ học / tin nhắn cho giáo viên của lớp con đang học; giáo viên lớp đó trả lời.
 # Không thuộc quyền -> 404 (không lộ tin / lớp / bé có tồn tại hay không).
 from app.common.exceptions import BusinessError
@@ -45,7 +47,18 @@ def _check_parent_message(connection, session, data):
 def _check_staff_announcement(connection, session, data):
     if data["category"] == "xin_nghi" or data["audience"] == "giao_vien_lop":
         raise BusinessError("invalid", "Đơn xin nghỉ học do phụ huynh gửi")
-    data["student_id"] = data["absent_date"] = None
+    data["absent_date"] = None
+    if data["audience"] == "rieng":
+        # Gửi riêng phụ huynh một bé: giáo viên chỉ chọn được bé trong lớp mình, admin chọn bé bất kỳ.
+        if data["student_id"] is None:
+            raise BusinessError("invalid", "Chọn bé để gửi riêng cho phụ huynh")
+        found = (repo.student_exists(connection, data["student_id"]) if session["role"] == "admin"
+                 else repo.teacher_student(connection, session["account_id"], data["student_id"]))
+        if not found:
+            raise BusinessError("not_found", _NOT_FOUND)
+        data["class_id"] = None
+        return
+    data["student_id"] = None
     if data["audience"] == "lop":
         if data["class_id"] is None:
             raise BusinessError("invalid", "Chọn lớp nhận thông báo")
