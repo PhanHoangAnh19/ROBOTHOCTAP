@@ -58,6 +58,17 @@ def four_point_transform(image, pts):
     return warped, (max_w, max_h)
 
 
+def _max_skin_blob_ratio(skin_mask: np.ndarray, total_pixels: int) -> float:
+    """Tỷ lệ diện tích cụm da liên thông lớn nhất (phân biệt mặt/đầu người với vài đầu ngón tay cầm mép vở)."""
+    if total_pixels <= 0 or cv2.countNonZero(skin_mask) == 0:
+        return 0.0
+    num_labels, _, stats, _ = cv2.connectedComponentsWithStats(skin_mask, connectivity=8)
+    if num_labels <= 1:
+        return 0.0
+    largest = int(np.max(stats[1:, cv2.CC_STAT_AREA]))
+    return largest / float(total_pixels)
+
+
 def detect_page_contour(image):
     """
     Phát hiện trang sách/vở thông minh kết hợp 2 chiến lược:
@@ -72,7 +83,7 @@ def detect_page_contour(image):
     h, w = image.shape[:2]
     frame_area = h * w
     min_area = frame_area * 0.05
-    max_area = frame_area * 0.82
+    max_area = frame_area * 0.98
 
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
@@ -85,8 +96,8 @@ def detect_page_contour(image):
     skin_mask = cv2.bitwise_and(skin_hsv, skin_ycrcb)
     skin_mask = cv2.dilate(skin_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)), iterations=1)
 
-    # 2. Mặt nạ nền giấy sáng màu (loại bỏ áo tối màu, tóc, da người và bóng đèn chói lóa 255)
-    paper_mask = cv2.inRange(hsv, np.array([0, 0, 95], dtype=np.uint8), np.array([180, 72, 246], dtype=np.uint8))
+    # 2. Mặt nạ nền giấy sáng màu (loại bỏ áo tối màu, tóc, da người và bóng đèn chói lóa)
+    paper_mask = cv2.inRange(hsv, np.array([0, 0, 90], dtype=np.uint8), np.array([180, 72, 248], dtype=np.uint8))
     paper_mask = cv2.bitwise_and(paper_mask, cv2.bitwise_not(skin_mask))
 
     # 3. Mặt nạ nét chữ / hình vẽ / kẻ ô ly bên trong trang sách (Blackhat morphology)
@@ -121,9 +132,6 @@ def detect_page_contour(image):
             area = cv2.contourArea(hull)
             if min_area <= area <= max_area:
                 candidates.append((hull, True))
-
-    if not candidates:
-        return None, None
 
     # Ưu tiên ứng viên có diện tích lớn nhất (cả trang sách thay vì 1 khung nhỏ)
     candidates = sorted(candidates, key=lambda item: cv2.contourArea(item[0]), reverse=True)[:12]
@@ -163,11 +171,9 @@ def detect_page_contour(image):
         if (max_w / max(1.0, min_w)) > 2.3 or (max_h / max(1.0, min_h)) > 2.3:
             continue
 
-        # Không được chạm cả 4 góc khung hình camera (loại bỏ nền tường toàn khung)
+        # Đếm số góc sát mép khung hình (tờ A4 giơ gần cam có thể chạm 3-4 mép nếu có chữ thật)
         margin = 6
         touches = sum(1 for (px, py) in rect_ord if px <= margin or py <= margin or px >= (w - margin) or py >= (h - margin))
-        if touches >= 4:
-            continue
 
         # Kiểm tra mật độ giấy, da người & nét chữ bên trong tứ giác
         quad_mask = np.zeros((h, w), dtype=np.uint8)
@@ -176,13 +182,16 @@ def detect_page_contour(image):
 
         paper_in_quad = cv2.countNonZero(cv2.bitwise_and(paper_mask, quad_mask)) / quad_pixels
         ink_in_quad = cv2.countNonZero(cv2.bitwise_and(ink_on_paper, quad_mask)) / quad_pixels
-        skin_in_quad = cv2.countNonZero(cv2.bitwise_and(skin_mask, quad_mask)) / quad_pixels
+        skin_in_quad_mask = cv2.bitwise_and(skin_mask, quad_mask)
+        skin_in_quad = cv2.countNonZero(skin_in_quad_mask) / quad_pixels
 
-        if skin_in_quad >= 0.25:
+        if skin_in_quad >= 0.12 or _max_skin_blob_ratio(skin_in_quad_mask, quad_pixels) >= 0.06:
             continue
 
-        # Điều kiện 1: Trang sách có chữ/hình vẽ/ô ly bên trong (kể cả khi cầm tay che góc)
-        if paper_in_quad >= 0.42 and ink_in_quad >= 0.015:
+        # Điều kiện 1: Trang sách có chữ/hình vẽ/ô ly bên trong (kể cả khi cầm gần chạm mép hoặc tay che góc)
+        min_paper = 0.65 if touches >= 3 else 0.42
+        min_ink = 0.016 if touches >= 3 else 0.015
+        if paper_in_quad >= min_paper and ink_in_quad >= min_ink:
             best_corners = rect_ord
             break
 
@@ -190,6 +199,42 @@ def detect_page_contour(image):
         if exact_quad and is_canny and touches <= 1 and paper_in_quad >= 0.65:
             best_corners = rect_ord
             break
+
+    # Fallback: Trang A4/vở giơ sát camera phủ kín khung (4 cạnh ra ngoài khung), chỉ kích hoạt khi có chữ thật
+    # và không có cụm da lớn (mặt/đầu người ở góc tường sáng)
+    if best_corners is None:
+        ix, iy = max(4, int(w * 0.04)), max(4, int(h * 0.04))
+        roi_slice = (slice(iy, h - iy), slice(ix, w - ix))
+        roi_pixels = max(1, (h - 2 * iy) * (w - 2 * ix))
+        roi_paper = cv2.countNonZero(paper_mask[roi_slice]) / roi_pixels
+        roi_ink = cv2.countNonZero(ink_on_paper[roi_slice]) / roi_pixels
+        roi_skin_mask = skin_mask[roi_slice]
+        roi_skin = cv2.countNonZero(roi_skin_mask) / roi_pixels
+        roi_skin_blob = _max_skin_blob_ratio(roi_skin_mask, roi_pixels)
+
+        my, mx = h // 2, w // 2
+        quad_slices = (
+            (slice(iy, my), slice(ix, mx)),
+            (slice(iy, my), slice(mx, w - ix)),
+            (slice(my, h - iy), slice(ix, mx)),
+            (slice(my, h - iy), slice(mx, w - ix)),
+        )
+        max_quad_skin = max(
+            cv2.countNonZero(skin_mask[sl]) / max(1, (sl[0].stop - sl[0].start) * (sl[1].stop - sl[1].start))
+            for sl in quad_slices
+        )
+
+        if (
+            roi_paper >= 0.65
+            and roi_ink >= 0.018
+            and roi_skin < 0.08
+            and roi_skin_blob < 0.06
+            and max_quad_skin < 0.15
+        ):
+            best_corners = np.array(
+                [[ix, iy], [w - 1 - ix, iy], [w - 1 - ix, h - 1 - iy], [ix, h - 1 - iy]],
+                dtype="float32",
+            )
 
     if best_corners is not None:
         warped, size = four_point_transform(image, best_corners)

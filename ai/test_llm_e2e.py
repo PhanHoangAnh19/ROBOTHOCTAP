@@ -162,6 +162,22 @@ def test_backend_log_has_no_image():
         assert "inlineData" not in text and "/9j/" not in text, "Backend không được nhận ảnh"
 
 
+def test_page_context_keeps_last_five_text_turns_and_only_current_image():
+    fake = FakePost(*(FakeResponse(200, GEMINI_OK) for _ in range(7)))
+    llm_client.requests.post = fake
+    tutor = make_tutor()
+    for i in range(7):
+        assert tutor.ask_page(f"page-{i}".encode(), f"Cau {i}")["status"] == "ok"
+    payload = fake.calls[-1]["json"]
+    turns = payload["contents"]
+    assert len(turns) == 11
+    assert [turn["parts"][0]["text"] for turn in turns[:-1:2]] == [
+        f"Cau {i}" for i in range(1, 6)
+    ]
+    assert all("inlineData" not in part for turn in turns[:-1] for part in turn["parts"])
+    assert base64.b64decode(turns[-1]["parts"][0]["inlineData"]["data"]) == b"page-6"
+
+
 if __name__ == "__main__":
     print("🧪 Kiểm thử luồng Trang vở → LLM → Backend (giả lập, không gọi mạng)")
     original_post, original_sleep = requests.post, llm_client.time.sleep

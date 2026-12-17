@@ -23,6 +23,7 @@ import os
 import sys
 import cv2
 import time
+from time import monotonic
 import argparse
 import threading
 import numpy as np
@@ -43,11 +44,16 @@ try:
     from ai.detectors.page_deskew import detect_page_contour
     from ai.detectors.page_stability import PageStabilityDetector
     from ai.detectors.privacy_gate import PrivacyGateDetector
+    from ai.detectors.capture_retry import CaptureRetry
+    from ai.audio.tts_speaker import VietnameseSpeaker
+    from ai.analyzers.escalation import check_escalation
     from ai.analyzers.posture_tracker import PostureDebounceTracker
+    from ai.analyzers.eye_state import EyeStateFilter, blink_closed
     from ai.clients.backend_client import BackendEventPublisher
     from ai.clients.llm_client import PageTutorClient
     from ai.prompts.llm_socratic import SOCRATIC_SYSTEM_PROMPT
     from ai.utils.image_optimizer import optimize_for_llm
+    from ai.utils.runtime_settings import env_threshold
     from ai.utils.pairing_screen import draw_pairing_overlay
 except ImportError:
     from detectors.posture_math import calculate_shoulder_tilt, calculate_neck_tilt, calculate_head_desk_proxy
@@ -55,11 +61,16 @@ except ImportError:
     from detectors.page_deskew import detect_page_contour
     from detectors.page_stability import PageStabilityDetector
     from detectors.privacy_gate import PrivacyGateDetector
+    from detectors.capture_retry import CaptureRetry
+    from audio.tts_speaker import VietnameseSpeaker
+    from analyzers.escalation import check_escalation
     from analyzers.posture_tracker import PostureDebounceTracker
+    from analyzers.eye_state import EyeStateFilter, blink_closed
     from clients.backend_client import BackendEventPublisher
     from clients.llm_client import PageTutorClient
     from prompts.llm_socratic import SOCRATIC_SYSTEM_PROMPT
     from utils.image_optimizer import optimize_for_llm
+    from utils.runtime_settings import env_threshold
     from utils.pairing_screen import draw_pairing_overlay
 
 PAGE_MODE = "DAY_HOC"  # Chế độ gợi mở Socratic cho bài trên trang vở
@@ -104,6 +115,7 @@ def _load_face_detector():
         base_options=python.BaseOptions(model_asset_path=model_path),
         running_mode=vision.RunningMode.IMAGE,
         num_faces=2,
+        output_face_blendshapes=True,
         min_face_detection_confidence=0.35,
         min_face_presence_confidence=0.35,
     )
@@ -118,7 +130,8 @@ LEFT_EYE_INDICES  = [33, 160, 158, 133, 153, 144]
 RIGHT_EYE_INDICES = [362, 385, 387, 263, 373, 380]
 
 
-def _process_pose(frame, h, w, detector, tracker, publisher, run_inference: bool, pose_cache: dict):
+def _process_pose(frame, h, w, detector, tracker, publisher, run_inference: bool, pose_cache: dict, speaker, announce,
+                  min_visibility=0.5, max_neck_angle=25.0, max_shoulder_angle=10.0):
     """Phát hiện tư thế ngồi (chạy inference xen kẽ để giữ FPS cao 15-20 FPS)."""
     if run_inference:
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
@@ -127,8 +140,11 @@ def _process_pose(frame, h, w, detector, tracker, publisher, run_inference: bool
     result = pose_cache.get("result")
     is_bad, reasons, neck_angle, shoulder_angle = False, [], 0.0, 0.0
 
-    if result and result.pose_landmarks:
-        lm = result.pose_landmarks[0]
+    lm = result.pose_landmarks[0] if result and result.pose_landmarks else None
+    landmarks_visible = lm is not None and all(
+        lm[i].visibility >= min_visibility for i in (0, 11, 12)
+    ) and max(lm[7].visibility, lm[8].visibility) >= min_visibility
+    if landmarks_visible:
         nose           = (int(lm[0].x * w),  int(lm[0].y * h))
         left_ear       = (int(lm[7].x * w),  int(lm[7].y * h))
         right_ear      = (int(lm[8].x * w),  int(lm[8].y * h))
@@ -142,12 +158,12 @@ def _process_pose(frame, h, w, detector, tracker, publisher, run_inference: bool
         shoulder_angle = calculate_shoulder_tilt(left_shoulder, right_shoulder)
         too_close, _   = calculate_head_desk_proxy(nose, left_shoulder, right_shoulder, h, w)
 
-        if neck_angle > 25.0:
+        if neck_angle > max_neck_angle:
             is_bad = True
-            reasons.append(f"Gap co ({neck_angle:.1f}°>25°)")
-        if shoulder_angle > 10.0:
+            reasons.append(f"Gap co ({neck_angle:.1f}°>{max_neck_angle:g}°)")
+        if shoulder_angle > max_shoulder_angle:
             is_bad = True
-            reasons.append(f"Lech vai ({shoulder_angle:.1f}°>10°)")
+            reasons.append(f"Lech vai ({shoulder_angle:.1f}°>{max_shoulder_angle:g}°)")
         if too_close:
             is_bad = True
             reasons.append("Cui sat ban")
@@ -158,16 +174,20 @@ def _process_pose(frame, h, w, detector, tracker, publisher, run_inference: bool
         cv2.circle(frame, chosen_shoulder, 5, (0, 255, 0), -1)
 
     track_info = tracker.update(is_bad, reasons)
+    if not landmarks_visible:
+        track_info = {**track_info, "state": "NO_POSE", "alert": False}
 
     if track_info.get("alert"):
+        speaker.say(track_info["message"])
         publisher.send_posture_alert(reasons, track_info["bad_duration"],
                                      {"neck": neck_angle, "shoulder": shoulder_angle})
-        cv2.putText(frame, "CANH BAO: NGOI THANG LUNG!", (50, 215),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.85, (0, 0, 255), 3)
+        announce(215, "CANH BAO: NGOI THANG LUNG!", track_info["message"])
 
     state_color = (0, 255, 0) if track_info["state"] == "GOOD" else \
                   (0, 0, 255) if track_info["state"] == "ALERT_TRIGGERED" else (0, 165, 255)
-    cv2.putText(frame, f"[POSE] Neck:{neck_angle:.1f}  Shoulder:{shoulder_angle:.1f}",
+    pose_hud = (f"[POSE] Neck:{neck_angle:.1f}  Shoulder:{shoulder_angle:.1f}"
+                if landmarks_visible else "[POSE] Khong du moc tu the")
+    cv2.putText(frame, pose_hud,
                 (20, 55), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (200, 255, 200), 2)
     cv2.putText(frame, f"[POSE] State:{track_info['state']} Bad:{track_info['bad_duration']:.1f}s",
                 (20, 78), cv2.FONT_HERSHEY_SIMPLEX, 0.52, state_color, 2)
@@ -178,7 +198,7 @@ def _process_pose(frame, h, w, detector, tracker, publisher, run_inference: bool
 def _process_attention(frame, h, w, detector, publisher,
                        drowsy_tracker: PostureDebounceTracker,
                        distract_tracker: PostureDebounceTracker,
-                       run_inference: bool, face_cache: dict):
+                       run_inference: bool, face_cache: dict, speaker, announce, min_ear=0.20):
     """
     Phát hiện nhắm mắt + quay đầu sử dụng PostureDebounceTracker riêng biệt
     với thời gian chờ cooldown 120s (2 phút) đồng bộ với phần tư thế ngồi.
@@ -188,53 +208,82 @@ def _process_attention(frame, h, w, detector, publisher,
         face_cache["result"] = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb))
 
     result = face_cache.get("result")
-    status_ear = "Mo mat"
-    status_yaw = "Nhin thang"
+    has_face = bool(result and result.face_landmarks)
+    status_ear = "Khong thay mat"
+    status_yaw = "Khong thay mat"
 
-    is_drowsy = False
     looking_away = False
     avg_ear = 0.0
     yaw_ratio = 0.0
 
-    if result and result.face_landmarks:
+    if has_face:
         lm     = result.face_landmarks[0]
-        pts_2d = [(int(l.x * w), int(l.y * h)) for l in lm]
+        pts_2d = [(l.x * w, l.y * h) for l in lm]
 
         ear_left  = calculate_ear_single_eye([pts_2d[i] for i in LEFT_EYE_INDICES])
         ear_right = calculate_ear_single_eye([pts_2d[i] for i in RIGHT_EYE_INDICES])
         avg_ear   = (ear_left + ear_right) / 2.0
 
         yaw_ratio, looking_away = estimate_head_pose_yaw_pitch(pts_2d)
-        is_drowsy = avg_ear < 0.20
 
-    # 1. Cập nhật bộ đếm Debounce + Cooldown 120s cho Buồn ngủ (DROWSY)
-    drowsy_info = drowsy_tracker.update(is_drowsy, [f"Nham mat (EAR:{avg_ear:.2f})"] if is_drowsy else [])
-    if is_drowsy:
-        status_ear = f"NHAM MAT ({drowsy_info['bad_duration']:.1f}s | {drowsy_info['state']})"
-    elif result and result.face_landmarks:
-        status_ear = f"Mo mat (EAR:{avg_ear:.2f} | {drowsy_info['state']})"
+    eye_filter = face_cache.get("eye_filter")
+    if eye_filter is None:
+        eye_filter = face_cache["eye_filter"] = EyeStateFilter(enter=min_ear, exit=min(1, min_ear + 0.05))
+    now = monotonic()
+    # Quay đầu làm EAR không đáng tin; dùng cả hai mắt để tránh báo do một mắt khuất.
+    eyes_measurable = has_face and not looking_away
+    if has_face and looking_away:
+        eye_filter.update(now, True, eye_filter.exit)
+        eye_filter.smooth = None
+        eye_filter.drowsy = False
+        is_drowsy, filtered_ear = False, None
+        status_ear = "Khong do mat khi quay dau"
+    else:
+        ear = max(ear_left, ear_right) if eyes_measurable else 0.0
+        blink = blink_closed(getattr(result, "face_blendshapes", None)) if eyes_measurable else None
+        is_drowsy, filtered_ear = eye_filter.update(now, has_face, ear, blink=blink)
 
-    if drowsy_info.get("alert"):
-        cv2.putText(frame, "CANH BAO: BUON NGU!", (50, 250),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.85, (0, 0, 255), 3)
-        publisher.send_attention_alert("DROWSY", f"Nhắm mắt liên tục {drowsy_info['bad_duration']:.1f}s")
+    # Mất mốc ngắn: giữ bộ đếm nhưng chỉ cảnh báo khi một mẫu nhìn thấy mắt xác nhận.
+    if has_face or is_drowsy is None:
+        reasons = [f"Nham mat (EAR:{filtered_ear:.2f})"] if is_drowsy else []
+        drowsy_info = drowsy_tracker.update(bool(is_drowsy), reasons)
+        if eyes_measurable:
+            eye_label = "NHAM MAT" if is_drowsy else "Mo mat"
+            status_ear = (f"{eye_label} ({drowsy_info['bad_duration']:.1f}s | "
+                          f"EAR:{avg_ear:.2f} | {drowsy_info['state']})")
+        if eyes_measurable and drowsy_info.get("alert"):
+            announce(250, "CANH BAO: BUON NGU!", f"Nhắm mắt liên tục {drowsy_info['bad_duration']:.1f}s")
+            speaker.say("Nếu thấy mệt, con nghỉ một chút rồi học tiếp nhé.")
+            publisher.send_attention_alert("DROWSY", f"Nhắm mắt liên tục {drowsy_info['bad_duration']:.1f}s")
+
+    if not has_face and eye_filter.should_warn_no_face(now, cooldown=drowsy_tracker.cooldown):
+        message = "Robot chưa thấy mặt, con nhìn về phía camera một chút nhé."
+        announce(320, "CANH BAO: KHONG THAY MAT!", message)
+        speaker.say(message)
 
     # 2. Cập nhật bộ đếm Debounce + Cooldown 120s cho Quay đầu (DISTRACTED)
     distract_info = distract_tracker.update(looking_away, [f"Quay dau (Yaw:{yaw_ratio:.2f})"] if looking_away else [])
     if looking_away:
         status_yaw = f"QUAY DAU ({distract_info['bad_duration']:.1f}s | {distract_info['state']})"
-    elif result and result.face_landmarks:
+    elif has_face:
         status_yaw = f"Nhin thang (Yaw:{yaw_ratio:.2f} | {distract_info['state']})"
 
     if distract_info.get("alert"):
-        cv2.putText(frame, "CANH BAO: MAT TAP TRUNG!", (50, 285),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.85, (0, 165, 255), 3)
+        announce(285, "CANH BAO: MAT TAP TRUNG!", f"Quay đầu liên tục {distract_info['bad_duration']:.1f}s")
+        speaker.say("Mình quay lại bài đang làm nhé.")
         publisher.send_attention_alert("DISTRACTED", f"Quay đầu mất tập trung liên tục {distract_info['bad_duration']:.1f}s")
 
     cv2.putText(frame, f"[ATTN] Eye: {status_ear}",
-                (20, 103), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (0, 255, 0), 2)
+                (20, 103), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (0, 255, 0) if has_face else (0, 255, 255), 2)
     cv2.putText(frame, f"[ATTN] Head: {status_yaw}",
-                (20, 126), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (255, 200, 0), 2)
+                (20, 126), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (255, 200, 0) if has_face else (0, 255, 255), 2)
+
+
+def _draw_monitor_alerts(frame, alerts, now):
+    for y, (title, expires_at) in alerts.items():
+        if now < expires_at:
+            cv2.rectangle(frame, (12, y - 23), (frame.shape[1] - 12, y + 7), (20, 20, 20), -1)
+            cv2.putText(frame, title, (20, y), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (80, 180, 255), 2)
 
 
 def _process_page_and_gate(frame, raw_frame, h, w, stability_detector, last_gate_result: dict,
@@ -267,7 +316,7 @@ def _process_page_and_gate(frame, raw_frame, h, w, stability_detector, last_gate
     gate_color = (255, 200, 0) if last_gate_result["status_code"] == "PASSED_AUTO_ANONYMIZED" else \
                  (0, 255, 0) if last_gate_result["is_safe"] else (0, 100, 255)
 
-    page_str = f"Trang vo: {stability['status_msg']} ({int(stability['progress']*100)}%)"
+    page_str = f"Trang vo: {stability['status_msg']}"
     gate_str = f"[GATE] {last_gate_result['status']} | Auto-Blur:{'ON' if auto_anonymize else 'OFF'} ({anonymize_mode.upper()})"
 
     cv2.putText(frame, f"[PAGE] {page_str}",
@@ -287,13 +336,13 @@ def _show_gate_subwindow(privacy_gate, source_img, gate_res, subwindow_positione
     win_name = "Trang Vo & Cong Rieng Tu (Deskew + Privacy Gate)"
     # draw_hud tự động lấy sanitized_image (đã làm mờ mặt) để hiển thị
     hud_img = privacy_gate.draw_hud(source_img, gate_res)
-    wh, ww = hud_img.shape[:2]
-    scale = 480.0 / max(wh, ww)
-    preview = cv2.resize(hud_img, (int(ww * scale), int(wh * scale)))
-    cv2.imshow(win_name, preview)
+    if not subwindow_positioned_ref[0]:
+        cv2.namedWindow(win_name, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
+        cv2.resizeWindow(win_name, 800, 600)
+    cv2.imshow(win_name, hud_img)
     if not subwindow_positioned_ref[0]:
         try:
-            cv2.moveWindow(win_name, 700, 60)
+            cv2.moveWindow(win_name, 40, 60)
         except Exception:
             pass
         subwindow_positioned_ref[0] = True
@@ -321,12 +370,21 @@ def _ask_llm_in_background(tutor, publisher, image_jpeg: bytes, est_tokens: int,
     print("─" * 60 + "\n")
 
 
+def _send_escalation_in_background(publisher, llm_state):
+    try:
+        delivered = publisher.send_escalation()
+        print("Cờ hỗ trợ đã gửi." if delivered else "Chưa gửi được cờ hỗ trợ (hoặc đang cooldown).")
+    finally:
+        llm_state.update(busy=False)
+
+
 # ──────────────────────────────────────────────
 # VÒNG LẶP CHÍNH
 # ──────────────────────────────────────────────
 
 def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = True, save_samples: bool = False,
-                page_question: str = DEFAULT_PAGE_QUESTION):
+                page_question: str = DEFAULT_PAGE_QUESTION, capture_retries: int = 3,
+                enable_tts: bool = True):
     mode_label = []
     if enable_pose:      mode_label.append("POSE")
     if enable_attention: mode_label.append("ATTENTION")
@@ -380,6 +438,22 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
         print("⚠️ Không mở được webcam!")
         return
 
+    speaker = VietnameseSpeaker(enabled=enable_tts)
+    pose_thresholds = (
+        env_threshold("AI_POSE_MIN_VISIBILITY", 0.5, 0, 1),
+        env_threshold("AI_POSE_MAX_NECK_ANGLE", 25.0, 0, 90),
+        env_threshold("AI_POSE_MAX_SHOULDER_ANGLE", 10.0, 0, 90),
+    )
+    min_ear = env_threshold("AI_ATTENTION_MIN_EAR", 0.20, 0, 1)
+    capture = None
+    capture_started = 0.0
+    capture_result = None
+    alerts = {}
+
+    def announce(y, title, detail):
+        alerts[y] = (title, monotonic() + 4.0)
+        print(f"[{title}] {detail}", flush=True)
+
     prev_time      = time.time()
     smoothed_fps   = 0.0
     frame_idx      = 0
@@ -393,6 +467,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
     saved_count    = 0
     subwin_moved   = [False]
     last_captured_target = None
+    last_capture_is_page = False
     last_gate_res  = {
         "is_safe": True,
         "status": "SAN_SANG",
@@ -444,11 +519,11 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
         run_page_inf = (frame_idx % 2 == 0)
 
         if enable_pose:
-            _process_pose(frame, h, w, pose_detector, tracker, publisher, run_pose_inf, pose_cache)
+            _process_pose(frame, h, w, pose_detector, tracker, publisher, run_pose_inf, pose_cache, speaker, announce, *pose_thresholds)
 
         if enable_attention:
             _process_attention(frame, h, w, face_detector, publisher,
-                               drowsy_tracker, distract_tracker, run_attn_inf, face_cache)
+                               drowsy_tracker, distract_tracker, run_attn_inf, face_cache, speaker, announce, min_ear)
 
         warped = None
         if enable_gate:
@@ -457,26 +532,25 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                 auto_anonymize, anonymize_mode, run_page_inf, page_cache
             )
             # Tự động quét Cổng riêng tư khi trang vở thật đứng yên đủ 1.0s (cooldown 2.0s)
-            if stability["is_stable"] and warped is not None and (now - last_auto_gate_time > 2.0):
+            if capture is None and stability["is_stable"] and warped is not None and now - last_auto_gate_time > 2.0:
                 last_auto_gate_time = now
-                last_captured_target = warped.copy()
                 last_gate_res = privacy_gate.evaluate_image(
-                    last_captured_target, auto_anonymize=auto_anonymize, anonymize_mode=anonymize_mode
+                    warped, auto_anonymize=auto_anonymize, anonymize_mode=anonymize_mode
                 )
-                _show_gate_subwindow(privacy_gate, last_captured_target, last_gate_res, subwin_moved)
 
         cv2.putText(frame, f"FPS: {smoothed_fps:.1f}  Mode: {'+'.join(mode_label)}",
                     (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (255, 255, 255), 2)
         if tutor and (llm_state["busy"] or llm_state["status"]):
             llm_text = ("AI: dang doc trang vo..." if llm_state["busy"]
                         else f"AI: {llm_state['status']} ({llm_state['latency_ms'] / 1000:.1f}s) - xem console")
-            cv2.putText(frame, llm_text, (20, 58), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 2)
+            cv2.putText(frame, llm_text, (20, 196), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 2)
 
         # Robot chưa ghép với bé nào -> hiện mã QR ghép trên màn hình (tự biến mất khi đã nhận token)
-        pairing = publisher.pairing_screen
-        if pairing:
+        pairing = getattr(publisher, "pairing_screen", None)
+        if isinstance(pairing, dict):
             draw_pairing_overlay(frame, pairing)
 
+        _draw_monitor_alerts(frame, alerts, monotonic())
         cv2.imshow("Robot Hoc Tap - Monitor", frame)
         key = cv2.waitKey(1) & 0xFF
         if key == ord('q'):
@@ -485,71 +559,50 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             auto_anonymize = not auto_anonymize
             print(f"🔄 Chế độ Auto-Anonymize (Tự động xóa mặt): {'BẬT' if auto_anonymize else 'TẮT (Chặn nghiêm ngặt)'}")
             # Cập nhật lại ngay cửa sổ phụ nếu đã có ảnh chụp
-            target_img = last_captured_target if last_captured_target is not None else (warped if warped is not None else raw_frame)
-            last_captured_target = target_img.copy()
+            if last_captured_target is None:
+                last_capture_is_page = warped is not None
+                last_captured_target = (warped if last_capture_is_page else raw_frame).copy()
             last_gate_res = privacy_gate.evaluate_image(
-                last_captured_target, auto_anonymize=auto_anonymize, anonymize_mode=anonymize_mode
+                last_captured_target, auto_anonymize=auto_anonymize, anonymize_mode=anonymize_mode,
+                is_page_crop=last_capture_is_page,
             )
             _show_gate_subwindow(privacy_gate, last_captured_target, last_gate_res, subwin_moved)
         elif enable_gate and key == ord('b'):
             anonymize_mode = "blackout" if anonymize_mode == "blur" else "blur"
             print(f"🎨 Kiểu che mặt: {anonymize_mode.upper()}")
-            target_img = last_captured_target if last_captured_target is not None else (warped if warped is not None else raw_frame)
-            last_captured_target = target_img.copy()
+            if last_captured_target is None:
+                last_capture_is_page = warped is not None
+                last_captured_target = (warped if last_capture_is_page else raw_frame).copy()
             last_gate_res = privacy_gate.evaluate_image(
-                last_captured_target, auto_anonymize=auto_anonymize, anonymize_mode=anonymize_mode
+                last_captured_target, auto_anonymize=auto_anonymize, anonymize_mode=anonymize_mode,
+                is_page_crop=last_capture_is_page,
             )
             _show_gate_subwindow(privacy_gate, last_captured_target, last_gate_res, subwin_moved)
         elif enable_gate and key == ord('c'):
-            # Brief mục 3 + Kiến trúc 04 §4(1): chỉ ẢNH TRANG ĐÃ CẮT mới được gửi lên LLM, không bao giờ cả khung hình
-            is_page_crop = warped is not None
-            target_img = warped if is_page_crop else raw_frame
-            last_captured_target = target_img.copy()
-            t0 = time.perf_counter()
-            last_gate_res = privacy_gate.evaluate_image(
-                last_captured_target, auto_anonymize=auto_anonymize, anonymize_mode=anonymize_mode
-            )
-            gate_ms = (time.perf_counter() - t0) * 1000
-            _show_gate_subwindow(privacy_gate, last_captured_target, last_gate_res, subwin_moved)
-
-            print("\n" + "=" * 60)
-            print(f"🛡️  KẾT QUẢ QUÉT CỔNG RIÊNG TƯ (Độ trễ: {gate_ms:.1f} ms)")
-            print(f"  Trạng thái : {last_gate_res['status']} ({last_gate_res['status_code']})")
-            print(f"  Lý do      : {last_gate_res['reason']}")
-            print(f"  Khuôn mặt  : {last_gate_res['faces_count']} | Tỷ lệ da: {last_gate_res['skin_ratio']*100:.1f}%")
-
-            if last_gate_res["is_safe"] and not is_page_crop:
-                print("  📄 Chưa nhận ra trang vở trong khung → KHÔNG gửi LLM (chỉ ảnh trang đã cắt mới được gửi).")
-                print("     Con đặt vở vào giữa khung, chờ Robot khoanh được trang vở rồi nhấn 'c' lại nhé.")
-            elif last_gate_res["is_safe"] and last_gate_res.get("sanitized_image") is not None:
-                sanitized = last_gate_res["sanitized_image"]
-                opt_res = optimize_for_llm(sanitized)
-                print(f"  ✅ Tối ưu Token (Phúc): Giảm {opt_res['reduction_pct']}% | ~{opt_res['estimated_tokens']} tokens")
-                if llm_state["busy"]:
-                    print("  ⏳ Robot đang chờ câu trả lời trước, con đợi chút rồi chụp lại nhé.")
-                else:
-                    llm_state.update(busy=True, status="")
-                    print("  🚀 Gửi ảnh đã bảo vệ danh tính lên LLM (chạy nền, camera vẫn hoạt động)...")
-                    threading.Thread(
-                        target=_ask_llm_in_background,
-                        args=(tutor, publisher, opt_res["image_bytes"], opt_res["estimated_tokens"],
-                              page_question, t0, llm_state),
-                        daemon=True,
-                    ).start()
-                del opt_res, sanitized
+            if capture is not None or llm_state["busy"]:
+                print("Robot đang xử lý yêu cầu trước, con đợi một chút nhé.")
+            elif check_escalation(page_question)["needs_escalation"]:
+                message = "Robot đang nghe con. Con có thể nói chuyện với bố mẹ hoặc thầy cô để được giúp nhé."
+                print(message)
+                speaker.say(message)
+                llm_state.update(busy=True, status="")
+                threading.Thread(target=_send_escalation_in_background,
+                                 args=(publisher, llm_state), daemon=True).start()
             else:
-                print("  🚫 CHẶN AN TOÀN: 0 byte ảnh được gửi ra Cloud!")
-                sent = publisher.send_privacy_block(last_gate_res["status_code"], last_gate_res["reason"])
-                print(f"  📝 Ghi log lý do chặn (C3, không kèm ảnh): {'OK' if sent else 'backend tắt'}")
-            print("=" * 60 + "\n")
+                capture = CaptureRetry(retries=capture_retries)
+                capture_started = time.perf_counter()
+                capture_result = None
+                print("Đang chụp trang vở, con giữ vở yên một chút nhé.")
         elif enable_gate and key == ord('s'):
             if not save_samples:
                 print("🔒 [Q10 Privacy-by-Design] Mặc định tắt lưu ảnh xuống đĩa (0 byte ghi đĩa). Chạy kèm cờ --save-samples nếu cần lưu mẫu test.")
                 continue
-            target_img = last_captured_target if last_captured_target is not None else (warped if warped is not None else raw_frame)
-            last_captured_target = target_img.copy()
+            if last_captured_target is None:
+                last_capture_is_page = warped is not None
+                last_captured_target = (warped if last_capture_is_page else raw_frame).copy()
             last_gate_res = privacy_gate.evaluate_image(
-                last_captured_target, auto_anonymize=auto_anonymize, anonymize_mode=anonymize_mode
+                last_captured_target, auto_anonymize=auto_anonymize, anonymize_mode=anonymize_mode,
+                is_page_crop=last_capture_is_page,
             )
             _show_gate_subwindow(privacy_gate, last_captured_target, last_gate_res, subwin_moved)
             saved_count += 1
@@ -564,6 +617,50 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                 cv2.imwrite(path, save_img)
                 print(f"🚫 [BLOCKED] Đã lưu mẫu bị chặn: {path}")
 
+        if capture is None:
+            continue
+
+        # Chỉ kiểm ảnh vừa deskew. Lượt thử lại chờ trang ổn định.
+        candidate = warped if run_page_inf and (capture_result is None or stability["is_stable"]) else None
+        result, finished = capture.step(
+            time.perf_counter(), candidate,
+            lambda image: privacy_gate.evaluate_image(
+                image, auto_anonymize=auto_anonymize, anonymize_mode=anonymize_mode
+            ),
+        )
+        if result is not None:
+            previous_code = capture_result["status_code"] if capture_result else None
+            capture_result = last_gate_res = result
+            last_captured_target = candidate.copy()
+            last_capture_is_page = True
+            _show_gate_subwindow(privacy_gate, last_captured_target, result, subwin_moved)
+            print(f"[Chụp trang] {result['status_code']}: {result['reason']}")
+            if not finished and result["status_code"] != previous_code:
+                speaker.say(result["reason"])
+        if not finished:
+            continue
+        capture = None
+        if result and result["is_safe"] and result.get("sanitized_image") is not None:
+            optimized = optimize_for_llm(result["sanitized_image"], max_width=1280, jpeg_quality=92)
+            llm_state.update(busy=True, status="")
+            threading.Thread(
+                target=_ask_llm_in_background,
+                args=(tutor, publisher, optimized["image_bytes"], optimized["estimated_tokens"],
+                      page_question, capture_started, llm_state),
+                daemon=True,
+            ).start()
+        else:
+            blocked = capture_result or {
+                "status_code": "PAGE_NOT_FOUND",
+                "reason": "Không có khung trang vở phù hợp để chụp.",
+            }
+            message = "Chưa đọc được trang vở. Con đặt vở ngay ngắn rồi thử lại nhé."
+            announce(355, f"CHUP TRANG: {blocked['status_code']}", message)
+            speaker.say(message)
+            threading.Thread(target=publisher.send_privacy_block,
+                             args=(blocked["status_code"], blocked["reason"]), daemon=True).start()
+
+    speaker.close()
     cap.release()
     cv2.destroyAllWindows()
     if pose_detector:
@@ -585,9 +682,13 @@ if __name__ == "__main__":
     group.add_argument("--all",       action="store_true", help="Chạy cả Pose + Attention + Privacy Gate (mặc định)")
     parser.add_argument("--save-samples", action="store_true", help="Cho phép phím 's' lưu ảnh mẫu test xuống đĩa (mặc định tắt để đảm bảo Q10: 0 byte ghi đĩa)")
     parser.add_argument("--question", default=DEFAULT_PAGE_QUESTION, help="Câu hỏi của bé gửi kèm ảnh trang vở khi nhấn 'c'")
+    parser.add_argument("--capture-retries", type=int, choices=range(4), default=3,
+                        help="Số lượt chụp lại tối đa sau lượt đầu (0–3, mặc định 3)")
+    parser.add_argument("--no-tts", action="store_true", help="Tắt lời nhắc bằng loa")
     args = parser.parse_args()
 
-    common = {"save_samples": args.save_samples, "page_question": args.question}
+    common = {"save_samples": args.save_samples, "page_question": args.question,
+              "capture_retries": args.capture_retries, "enable_tts": not args.no_tts}
     if args.pose:
         run_monitor(enable_pose=True,  enable_attention=False, enable_gate=False, **common)
     elif args.attention:

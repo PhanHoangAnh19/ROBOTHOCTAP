@@ -11,6 +11,7 @@ class PostureDebounceTracker:
         self.cooldown = cooldown_seconds
         
         self.bad_start_time = None
+        self.alerted_in_episode = False
         self.last_alert_time = 0
         self.current_state = "GOOD"
         
@@ -20,6 +21,7 @@ class PostureDebounceTracker:
         # Nếu tư thế tốt -> reset thời gian bắt đầu xấu
         if not is_bad_posture:
             self.bad_start_time = None
+            self.alerted_in_episode = False
             self.current_state = "GOOD"
             return {
                 "alert": False,
@@ -36,7 +38,8 @@ class PostureDebounceTracker:
         can_alert = (now - self.last_alert_time) >= self.cooldown
         
         if bad_duration >= self.bad_threshold:
-            if can_alert:
+            if can_alert and not self.alerted_in_episode:
+                self.alerted_in_episode = True
                 self.last_alert_time = now
                 self.current_state = "ALERT_TRIGGERED"
                 return {
