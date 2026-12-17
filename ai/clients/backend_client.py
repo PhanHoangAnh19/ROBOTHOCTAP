@@ -152,14 +152,14 @@ class BackendEventPublisher:
         """
         payload = {
             "mode": mode,
-            "question": question[:2000],
-            "answer": llm_result.get("answer", "")[:4000],
+            "question": str(question or "")[:2000],
+            "answer": str(llm_result.get("answer") or "")[:4000],
             "status": llm_result.get("status", "error"),
             "provider": llm_result.get("provider"),
             "model": llm_result.get("model"),
-            "input_tokens": int(llm_result.get("input_tokens", 0)),
-            "output_tokens": int(llm_result.get("output_tokens", 0)),
-            "image_tokens": int(llm_result.get("image_tokens", 0)),
+            "input_tokens": int(llm_result.get("input_tokens") or 0),
+            "output_tokens": int(llm_result.get("output_tokens") or 0),
+            "image_tokens": int(llm_result.get("image_tokens") or 0),
             "latency_ms": latency_ms,
         }
         session_enabled = os.getenv("ROBOT_SESSION_LOG", "0") == "1"

@@ -77,7 +77,8 @@ def detect_page_contour(image):
         Bắt được sách cực nhạy kể cả khi tay cầm che mất góc hoặc gáy sách hơi cong!
       - Chiến lược B (Canny Quad + Convex Hull): Bắt tờ giấy phẳng 4 góc rõ nét.
     """
-    if image is None or image.size == 0:
+    if (not isinstance(image, np.ndarray) or image.size == 0 or image.ndim != 3
+            or image.shape[2] != 3 or image.dtype != np.uint8):
         return None, None
 
     h, w = image.shape[:2]

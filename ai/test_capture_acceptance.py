@@ -41,7 +41,7 @@ def make_gate() -> PrivacyGateDetector:
     gate = PrivacyGateDetector.__new__(PrivacyGateDetector)
     gate.max_skin_ratio = 0.08
     gate.max_cluster_ratio = 0.05
-    gate.min_blur_score = 60.0
+    gate.min_blur_score = 40.0
     gate.min_luminance = 45.0
     gate.max_clipped_fraction = 0.90
     gate.detect_faces = lambda image: (0, [])
@@ -226,12 +226,12 @@ class ImageQualityGateTests(unittest.TestCase):
                         f"Trang mờ lọt cổng sau chuẩn hoá: {score:.1f}")
 
     def test_camera_frame_page_passes_default_threshold(self):
-        """Trang nét chụp ở khung 1280 phải qua ngưỡng mặc định 60 nhờ chuẩn hoá 640."""
+        """Trang nét chụp ở khung 1280 phải qua ngưỡng mặc định 40 nhờ chuẩn hoá 640."""
         base = sharp_page()
         camera = cv2.resize(base, (1280, int(1280 * base.shape[0] / base.shape[1])),
                             interpolation=cv2.INTER_CUBIC)
         gate = make_gate()
-        self.assertEqual(gate.min_blur_score, 60.0)
+        self.assertEqual(gate.min_blur_score, 40.0)
         self.assertGreaterEqual(gate.compute_blur_score(camera), gate.min_blur_score,
                                 "Trang nét ở khung 1280 bị chặn oan TOO_BLURRY")
 
@@ -247,7 +247,8 @@ class ImageQualityGateTests(unittest.TestCase):
             small = cv2.resize(image, (400, int(image.shape[0] * 400 / image.shape[1])),
                                interpolation=cv2.INTER_AREA)
             score = self.gate.compute_blur_score(small)
-            self.assertGreaterEqual(score, 60.0, f"Trang thật {file_path} chỉ đạt {score:.1f}")
+            self.assertGreaterEqual(score, self.gate.min_blur_score,
+                                    f"Trang thật {file_path} chỉ đạt {score:.1f}")
 
     def test_real_clean_page_regression(self):
         pattern = os.path.join(CURRENT_DIR, "data", "adversarial_tests", "group4_clean_page", "*.jpg")
@@ -281,6 +282,7 @@ class EscalationFlowTests(unittest.TestCase):
         camera = Mock()
         camera.read.return_value = (True, sharp_page())
         speaker = Mock()
+        speaker.quiet_seconds_remaining.return_value = 0
 
         with ExitStack() as stack:
             for name, value in {

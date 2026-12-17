@@ -68,12 +68,15 @@ cd ai && python3 main_monitor.py
 - Nhấn phím **`q`** để dừng camera.
 
 ### 2b. Hỏi AI về trang vở (Mốc M2 — luồng Chụp trang → Cổng riêng tư → LLM)
-1. Tạo file `ai/.env` (đã có trong `.gitignore`, **không commit**):
+1. Sao chép `ai/.env.example` thành `ai/.env` rồi điền khóa (file `.env` đã nằm trong `.gitignore`, **không commit**):
    ```
    GEMINI_API_KEY=<khóa của nhóm>
-   GEMINI_MODEL=gemini-2.5-flash
+   GEMINI_MODEL=gemini-3.5-flash-lite
    ```
-   Không có khóa thì robot vẫn chạy, câu trả lời ở chế độ offline.
+   Không có khóa thì robot vẫn chạy, câu trả lời ở chế độ offline. Nếu Google khai tử model
+   đang cấu hình (HTTP 404), robot tự thử model dự phòng và ghi model thực tế vào log/HUD.
+   Kiểm tra nhanh không cần camera: `python3 check_llm.py --vision` (gửi 1 câu chữ + 1 ảnh
+   trang tổng hợp tạo trong RAM; không in khóa, không ghi ảnh ra đĩa).
 2. Chạy `python main_monitor.py` (có thể thêm `--question "Bài 3 con chưa hiểu"`), đưa trang vở vào khung, nhấn **`c`**.
 3. Ảnh qua cổng → tối ưu (Phúc) → gửi **thẳng** lên Gemini trong luồng nền (camera không đứng hình).
    Câu trả lời in ra console; HUD hiện `AI: ok (3.1s)`. Robot chỉ gửi về backend **chữ và số**
@@ -127,7 +130,7 @@ Robot giữ **5 lượt hỏi–đáp gần nhất** bằng chữ trong RAM và 
 Ảnh trang cũ **không** được giữ lại (Q10), lượt lỗi/offline không vào bộ nhớ.
 
 - **Phím `n`:** bắt đầu phiên học mới (xoá ngữ cảnh bài cũ).
-- **Đổi trang vở:** khi ảnh trang vừa chụp khác trang trước (so 16×16 mức xám trong RAM) robot tự mở phiên mới.
+- **Đổi trang vở:** khi ảnh trang vừa chụp khác trang trước (đối chiếu đặc trưng ORB + homography RANSAC trong RAM, bền với rung tay/xoay nhẹ/đổi sáng) robot tự mở phiên mới.
 - **Hỏi tiếp không cần chụp lại:** gõ câu hỏi vào terminal rồi Enter. Câu có dấu hiệu cần người lớn hỗ trợ vẫn bị chặn trước, không gửi lên Gemini.
 - **Nghỉ quá 10 phút:** phiên tự cắt (`AI_SESSION_IDLE_SECONDS`, mặc định `600`).
 - Console in `[SESSION] sess_… · N lượt`, HUD hiện `Phien: sess_… (N luot)`.
@@ -137,3 +140,13 @@ Robot giữ **5 lượt hỏi–đáp gần nhất** bằng chữ trong RAM và 
 Khi backend đã nhận `session_id`, bật biến này để dashboard nhóm các lượt cùng phiên.
 
 Kiểm thử không cần mạng: `python3 ai/test_session_memory.py`.
+
+
+### Robot Người Nhà
+
+Chạy `python3 ai/main_monitor.py --all` trong terminal tương tác, rồi chọn cửa sổ robot trước khi bấm phím.
+
+- `f` mở mặt robot, `z` bật/tắt 5 phút yên lặng.
+- `l` nghe thư đã lưu trên máy robot. Tạo `ai/family_letter.txt` bằng UTF-8 trên máy cần chạy. Tệp này được Git bỏ qua.
+- `r` nghỉ 3 phút, `v` đố vui, `t` tâm sự bằng chữ trong terminal.
+- Dùng `--no-tts` để chạy tắt loa. Chế độ tâm sự và trò chơi nhận chữ gõ trong terminal.

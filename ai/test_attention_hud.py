@@ -97,7 +97,7 @@ class AttentionHudTests(unittest.TestCase):
     def test_drowsy_alert_is_announced_with_detail(self):
         calls = []
         sequence = [(1000.0 + i * 0.1, [_landmarks(False)]) for i in range(16)]
-        _run(sequence, *self._trackers(), announce=lambda *a: calls.append(a))
+        _run(sequence, *self._trackers(), announce=lambda *a, **kwargs: calls.append(a))
         drowsy = [c for c in calls if "BUON NGU" in c[1]]
         self.assertEqual(len(drowsy), 1, f"Phải báo buồn ngủ đúng 1 lần, nhận {calls}")
         y, title, detail = drowsy[0]
@@ -127,7 +127,7 @@ class AttentionHudTests(unittest.TestCase):
             now = 1000.0 + i * 0.1
             faces = [] if i % 4 == 3 else [_landmarks(False)]
             sequence.append((now, faces))
-        _run(sequence, *self._trackers(), announce=lambda *a: calls.append(a))
+        _run(sequence, *self._trackers(), announce=lambda *a, **kwargs: calls.append(a))
         drowsy = [c for c in calls if "BUON NGU" in c[1]]
         self.assertEqual(len(drowsy), 1, f"Landmark chập chờn làm mất cảnh báo: {calls}")
 
@@ -135,7 +135,7 @@ class AttentionHudTests(unittest.TestCase):
         """Che mặt / bỏ ra khỏi khung > 10 giây phải có cảnh báo riêng."""
         calls = []
         sequence = [(1000.0 + i * 0.1, []) for i in range(150)]
-        _run(sequence, *self._trackers(), announce=lambda *a: calls.append(a))
+        _run(sequence, *self._trackers(), announce=lambda *a, **kwargs: calls.append(a))
         warnings = [c for c in calls if "KHONG THAY MAT" in c[1]]
         self.assertEqual(len(warnings), 1, f"Không báo khi mất mặt lâu: {calls}")
 
@@ -144,7 +144,7 @@ class AttentionHudTests(unittest.TestCase):
         calls = []
         sequence = [(1000.0 + i * 0.1, [_landmarks_looking_away(eye_open=True)])
                     for i in range(60)]
-        _run(sequence, *self._trackers(threshold=5.0), announce=lambda *a: calls.append(a))
+        _run(sequence, *self._trackers(threshold=5.0), announce=lambda *a, **kwargs: calls.append(a))
         distract = [c for c in calls if "MAT TAP TRUNG" in c[1]]
         drowsy = [c for c in calls if "BUON NGU" in c[1]]
         self.assertEqual(len(distract), 1, f"Quay đầu 5s phải báo 1 lần: {calls}")
@@ -156,7 +156,7 @@ class AttentionHudTests(unittest.TestCase):
         sequence = [(1000.0 + i * 0.1, [_landmarks(False)], _blink(0.05, 0.04))
                     for i in range(40)]
         steps, _ = _run(sequence, *self._trackers(threshold=1.0),
-                        announce=lambda *a: calls.append(a))
+                        announce=lambda *a, **kwargs: calls.append(a))
         self.assertEqual([c for c in calls if "BUON NGU" in c[1]], [],
                          f"Báo oan nhìn xuống: {calls}")
         joined = " | ".join(text for step in steps for text in step)
@@ -168,7 +168,7 @@ class AttentionHudTests(unittest.TestCase):
         calls = []
         sequence = [(1000.0 + i * 0.1, [_landmarks(True)], _blink(0.95, 0.90))
                     for i in range(20)]
-        _run(sequence, *self._trackers(threshold=1.0), announce=lambda *a: calls.append(a))
+        _run(sequence, *self._trackers(threshold=1.0), announce=lambda *a, **kwargs: calls.append(a))
         drowsy = [c for c in calls if "BUON NGU" in c[1]]
         self.assertEqual(len(drowsy), 1, f"Bỏ sót ca nhắm mắt thật: {calls}")
 

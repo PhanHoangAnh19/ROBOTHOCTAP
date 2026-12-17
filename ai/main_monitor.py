@@ -50,7 +50,12 @@ try:
     from ai.detectors.page_stability import PageStabilityDetector
     from ai.detectors.privacy_gate import PrivacyGateDetector
     from ai.detectors.capture_retry import CaptureRetry
-    from ai.audio.tts_speaker import VietnameseSpeaker
+    from ai.audio.tts_speaker import VietnameseSpeaker, speech_text
+    from ai.ui.companion_face import RobotFaceRenderer, render_privacy_xray
+    from ai.prompts.teach_back import TeachBackGame
+    from ai.prompts.brain_break import BrainBreakGame
+    from ai.utils.family_letter import FamilyLetterBox
+    from ai.feedback.care_policy import BREAK_TEXTS, CareSchedule
     from ai.analyzers.escalation import check_escalation
     from ai.analyzers.posture_tracker import PostureDebounceTracker
     from ai.analyzers.eye_state import EyeStateFilter, blink_closed
@@ -59,6 +64,7 @@ try:
     from ai.prompts.llm_socratic import SOCRATIC_SYSTEM_PROMPT
     from ai.utils.image_optimizer import optimize_for_llm
     from ai.utils.page_signature import page_signature, pages_differ
+    from ai.utils.session_gate import can_accept_followup, format_latency
     from ai.utils.runtime_settings import env_threshold
 except ImportError:
     from detectors.posture_math import calculate_shoulder_tilt, calculate_neck_tilt, calculate_head_desk_proxy
@@ -67,7 +73,12 @@ except ImportError:
     from detectors.page_stability import PageStabilityDetector
     from detectors.privacy_gate import PrivacyGateDetector
     from detectors.capture_retry import CaptureRetry
-    from audio.tts_speaker import VietnameseSpeaker
+    from audio.tts_speaker import VietnameseSpeaker, speech_text
+    from ui.companion_face import RobotFaceRenderer, render_privacy_xray
+    from prompts.teach_back import TeachBackGame
+    from prompts.brain_break import BrainBreakGame
+    from utils.family_letter import FamilyLetterBox
+    from feedback.care_policy import BREAK_TEXTS, CareSchedule
     from analyzers.escalation import check_escalation
     from analyzers.posture_tracker import PostureDebounceTracker
     from analyzers.eye_state import EyeStateFilter, blink_closed
@@ -76,6 +87,7 @@ except ImportError:
     from prompts.llm_socratic import SOCRATIC_SYSTEM_PROMPT
     from utils.image_optimizer import optimize_for_llm
     from utils.page_signature import page_signature, pages_differ
+    from utils.session_gate import can_accept_followup, format_latency
     from utils.runtime_settings import env_threshold
 
 PAGE_MODE = "DAY_HOC"  # Chế độ gợi mở Socratic cho bài trên trang vở
@@ -183,10 +195,10 @@ def _process_pose(frame, h, w, detector, tracker, publisher, run_inference: bool
         track_info = {**track_info, "state": "NO_POSE", "alert": False}
 
     if track_info.get("alert"):
-        speaker.say(track_info["message"])
+
         publisher.send_posture_alert(reasons, track_info["bad_duration"],
                                      {"neck": neck_angle, "shoulder": shoulder_angle})
-        announce(215, "CANH BAO: NGOI THANG LUNG!", track_info["message"])
+        announce(215, "CANH BAO: NGOI THANG LUNG!", track_info["message"], reminder="posture")
 
     state_color = (0, 255, 0) if track_info["state"] == "GOOD" else \
                   (0, 0, 255) if track_info["state"] == "ALERT_TRIGGERED" else (0, 165, 255)
@@ -203,7 +215,8 @@ def _process_pose(frame, h, w, detector, tracker, publisher, run_inference: bool
 def _process_attention(frame, h, w, detector, publisher,
                        drowsy_tracker: PostureDebounceTracker,
                        distract_tracker: PostureDebounceTracker,
-                       run_inference: bool, face_cache: dict, speaker, announce, min_ear=0.20):
+                       run_inference: bool, face_cache: dict, speaker, announce, min_ear=0.20,
+                       no_face_seconds=10.0):
     """
     Phát hiện nhắm mắt + quay đầu sử dụng PostureDebounceTracker riêng biệt
     với thời gian chờ cooldown 120s (2 phút) đồng bộ với phần tư thế ngồi.
@@ -257,14 +270,15 @@ def _process_attention(frame, h, w, detector, publisher,
             status_ear = (f"{eye_label} ({drowsy_info['bad_duration']:.1f}s | "
                           f"EAR:{avg_ear:.2f} | {drowsy_info['state']})")
         if eyes_measurable and drowsy_info.get("alert"):
-            announce(250, "CANH BAO: BUON NGU!", f"Nhắm mắt liên tục {drowsy_info['bad_duration']:.1f}s")
-            speaker.say("Nếu thấy mệt, con nghỉ một chút rồi học tiếp nhé.")
+            announce(250, "CANH BAO: BUON NGU!", f"Nhắm mắt liên tục {drowsy_info['bad_duration']:.1f}s", reminder="drowsy")
+
             publisher.send_attention_alert("DROWSY", f"Nhắm mắt liên tục {drowsy_info['bad_duration']:.1f}s")
 
-    if not has_face and eye_filter.should_warn_no_face(now, cooldown=drowsy_tracker.cooldown):
+    if not has_face and eye_filter.should_warn_no_face(
+            now, threshold=no_face_seconds, cooldown=drowsy_tracker.cooldown):
         message = "Robot chưa thấy mặt, con nhìn về phía camera một chút nhé."
-        announce(320, "CANH BAO: KHONG THAY MAT!", message)
-        speaker.say(message)
+        announce(320, "CANH BAO: KHONG THAY MAT!", message, reminder="no_face")
+
 
     # 2. Cập nhật bộ đếm Debounce + Cooldown 120s cho Quay đầu (DISTRACTED)
     distract_info = distract_tracker.update(looking_away, [f"Quay dau (Yaw:{yaw_ratio:.2f})"] if looking_away else [])
@@ -274,8 +288,8 @@ def _process_attention(frame, h, w, detector, publisher,
         status_yaw = f"Nhin thang (Yaw:{yaw_ratio:.2f} | {distract_info['state']})"
 
     if distract_info.get("alert"):
-        announce(285, "CANH BAO: MAT TAP TRUNG!", f"Quay đầu liên tục {distract_info['bad_duration']:.1f}s")
-        speaker.say("Mình quay lại bài đang làm nhé.")
+        announce(285, "CANH BAO: MAT TAP TRUNG!", f"Quay đầu liên tục {distract_info['bad_duration']:.1f}s", reminder="away")
+
         publisher.send_attention_alert("DISTRACTED", f"Quay đầu mất tập trung liên tục {distract_info['bad_duration']:.1f}s")
 
     cv2.putText(frame, f"[ATTN] Eye: {status_ear}",
@@ -355,20 +369,25 @@ def _show_gate_subwindow(privacy_gate, source_img, gate_res, subwindow_positione
 
 def _report_llm_turn(publisher, tutor, question: str, res: dict, total_ms: int):
     """In phản hồi và gửi log chữ/số về backend — dùng chung cho lượt chụp trang và lượt hỏi tiếp."""
+    # Ghi log đúng phiên đã hỏi, không phải phiên hiện tại nếu người dùng đổi phiên giữa chừng (#21).
+    session_id = res.get("session_id") or tutor.session_id
+    turns = res.get("session_turns", tutor.turns)
     print("\n" + "─" * 60)
     print(f"🤖 PHẢN HỒI LLM [{res['status']}] — {total_ms / 1000:.1f}s"
-          + (f" (LLM {res['llm_latency_ms'] / 1000:.1f}s)" if res.get("llm_latency_ms") else ""))
-    print(f"   Phiên: {tutor.session_id} · {tutor.turns} lượt")
+          + (f" (LLM {format_latency(res.get('llm_latency_ms'))})" if res.get("llm_latency_ms") else ""))
+    print(f"   Phiên: {session_id} · {turns} lượt")
     print(f"   Token: vào {res['input_tokens']} (ảnh {res['image_tokens']}) | ra {res['output_tokens']}")
     print(f"   {res['answer']}")
+    if res["status"] == "ok" and res.get("committed") is False:
+        print("   ⚠️ Phiên đã đổi trong lúc chờ LLM — lượt của phiên cũ KHÔNG được ghi vào phiên mới.")
     logged = publisher.send_llm_log(PAGE_MODE, question, res, total_ms if res["status"] == "ok" else None,
-                                    session_id=tutor.session_id)
+                                    session_id=session_id)
     print(f"   📝 Log LLM gửi backend: {'OK' if logged else 'thất bại (backend tắt?)'}")
     print("─" * 60 + "\n")
 
 
 def _ask_llm_in_background(tutor, publisher, image_jpeg: bytes, est_tokens: int,
-                           question: str, t_capture: float, llm_state: dict):
+                           question: str, t_capture: float, llm_state: dict, speaker=None):
     """
     Chạy trong luồng nền để camera + cảnh báo tư thế không bị đứng khi chờ LLM (D3).
     Ảnh chỉ tồn tại trong RAM của luồng này và được giải phóng khi hàm kết thúc (Q10).
@@ -377,14 +396,18 @@ def _ask_llm_in_background(tutor, publisher, image_jpeg: bytes, est_tokens: int,
     del image_jpeg
     # Q8: độ trễ tính từ lúc bấm chụp tới lúc có phản hồi (gồm cổng + tối ưu + LLM)
     total_ms = round((time.perf_counter() - t_capture) * 1000)
+    if speaker is not None and res["status"] == "ok" and res.get("committed") is not False:
+        speaker.say(speech_text(res["answer"]))
     llm_state.update(busy=False, status=res["status"], latency_ms=total_ms)
     _report_llm_turn(publisher, tutor, question, res, total_ms)
 
 
-def _ask_followup_in_background(tutor, publisher, question: str, t_start: float, llm_state: dict):
+def _ask_followup_in_background(tutor, publisher, question: str, t_start: float, llm_state: dict, speaker=None):
     """Lượt hỏi tiếp bằng chữ trong cùng phiên — không chụp lại, không gửi ảnh (issue #21)."""
     res = tutor.ask_followup(question)
     total_ms = round((time.perf_counter() - t_start) * 1000)
+    if speaker is not None and res["status"] == "ok" and res.get("committed") is not False:
+        speaker.say(speech_text(res["answer"]))
     llm_state.update(busy=False, status=res["status"], latency_ms=total_ms)
     _report_llm_turn(publisher, tutor, question, res, total_ms)
 
@@ -407,7 +430,7 @@ def _start_followup(question: str, tutor, publisher, speaker, llm_state: dict) -
     print(f"\n💬 Hỏi tiếp (không chụp lại): {question}")
     llm_state.update(busy=True, status="")
     threading.Thread(target=_ask_followup_in_background,
-                     args=(tutor, publisher, question, time.perf_counter(), llm_state), daemon=True).start()
+                     args=(tutor, publisher, question, time.perf_counter(), llm_state, speaker), daemon=True).start()
 
 
 def _send_escalation_in_background(publisher, llm_state):
@@ -464,7 +487,11 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
     # Mỗi luồng cảnh báo dùng PostureDebounceTracker riêng với Cooldown 120s đồng bộ
     tracker          = PostureDebounceTracker(bad_duration_threshold=bad_thresh, cooldown_seconds=cooldown_sec)
     drowsy_tracker   = PostureDebounceTracker(bad_duration_threshold=attn_debounce, cooldown_seconds=cooldown_sec)
-    distract_tracker = PostureDebounceTracker(bad_duration_threshold=max(5.0, attn_debounce), cooldown_seconds=cooldown_sec)
+    distract_seconds = env_threshold("AI_DISTRACT_SECONDS", 12.0, 3.0, 60.0)
+    no_face_seconds = env_threshold("AI_NO_FACE_SECONDS", 20.0, 5.0, 120.0)
+    distract_tracker = PostureDebounceTracker(
+        bad_duration_threshold=max(distract_seconds, attn_debounce), cooldown_seconds=cooldown_sec,
+    )
 
     passed_dir  = os.path.join(CURRENT_DIR, "data", "privacy_passed")
     blocked_dir = os.path.join(CURRENT_DIR, "data", "privacy_blocked")
@@ -489,8 +516,22 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
     capture_result = None
     alerts = {}
 
-    def announce(y, title, detail):
-        alerts[y] = (title, monotonic() + 4.0)
+    next_notification_at = 0.0
+    quiet_after_activity_until = 0.0
+
+    def announce(y, title, detail, *, reminder=None):
+        nonlocal next_notification_at
+        now = monotonic()
+        if reminder is not None:
+            if (now < max(next_notification_at, quiet_after_activity_until)
+                    or speaker.quiet_seconds_remaining()
+                    or capture is not None or llm_state["busy"] or teach_back.round_open or brain_break.round_open
+                    or care_chat or now < max(break_until, care_mood_until)
+                    or not speaker.is_idle()):
+                return
+            next_notification_at = now + 30
+            speaker.say_reminder(reminder)
+        alerts[y] = (title, now + 4.0)
         print(f"[{title}] {detail}", flush=True)
 
     prev_time      = time.time()
@@ -535,10 +576,19 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             print("   - Phím 's': Lưu ảnh mẫu đã kiểm duyệt (--save-samples đang BẬT)")
         else:
             print("   - [Q10] Chế độ mặc định 0 byte ảnh ghi ra đĩa (thêm --save-samples nếu cần lưu mẫu)")
+    print("   - Phím 'f': Mở/tắt mặt robot.")
+    print("   - Phím 'l': Nghe thư ba mẹ trên loa.")
+    print("   - Phím 'r': Bắt đầu nghỉ 3 phút.")
+    if enable_gate:
+        print("   - Phím 'x': Mở/tắt bảng Cổng riêng tư của lần chụp gần nhất.")
+    print("   - Phím 'z': Bật/tắt 5 phút yên lặng cho lời nhắc tự động.")
     print("   - Phím 'q': Thoát chương trình.")
 
     # Hỏi tiếp không cần chụp lại: đọc câu bé gõ trong terminal ở luồng nền, xử lý ở luồng chính.
-    followup_queue: queue.Queue[str] = queue.Queue()
+    followup_queue: queue.Queue[tuple[str, str]] = queue.Queue()
+    care_chat = False
+    care_chat_turns = 0
+    brain_break = BrainBreakGame()
 
     def _stdin_reader():
         try:
@@ -548,18 +598,56 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                     continue
                 if text in ("q", "quit", "exit"):
                     break
-                followup_queue.put(text)
+                mode = "care" if care_chat else "quiz" if brain_break.round_open else "study"
+                followup_queue.put((text, mode))
         except Exception:
             return
 
-    if tutor is not None and sys.stdin is not None and sys.stdin.isatty():
+    has_terminal_input = tutor is not None and sys.stdin is not None and sys.stdin.isatty()
+    if has_terminal_input:
         threading.Thread(target=_stdin_reader, daemon=True).start()
         print("💬 Gõ câu hỏi rồi Enter để hỏi tiếp mà KHÔNG cần chụp lại (cùng phiên học, #21).")
 
+    if has_terminal_input:
+        print("   - Phím 'g': Chơi Bé làm thầy, trả lời bằng terminal.")
+        print("   - Phím 't': Mở hoặc đóng chế độ tâm sự bằng chữ.")
+        print("   - Phím 'v': Chơi đố vui giải lao hoặc xem đáp án.")
+    teach_back = TeachBackGame()
+    letter_box = FamilyLetterBox()
+    care_schedule = CareSchedule()
+    care_mood = ""
+    care_mood_until = 0.0
+    break_until = 0.0
+    next_care_after_manual_break = 0.0
+
+    def play_care_event(event, now):
+        nonlocal care_mood, care_mood_until, break_until
+        care_mood = event["mood"]
+        care_mood_until = now + 8.0
+        if event["kind"] == "break":
+            break_until = now + 180.0
+        if enable_tts:
+            speaker.say(event["text"])
+    next_letter_check = 0.0
+    letter_visible_until = 0.0
+    teach_mood = ""
+    teach_mood_until = 0.0
+    face_renderer = RobotFaceRenderer()
+    show_face = show_xray = False
+    xray_source = xray_result = None
+    next_face_frame = 0.0
+    bad_posture_visible = False
+    praise_until = 0.0
     while cap.isOpened():
         ok, frame = cap.read()
         if not ok:
             break
+
+        if brain_break.round_open and monotonic() >= break_until:
+            brain_break.end_round()
+        if (capture is not None or llm_state["busy"] or teach_back.round_open
+                or brain_break.round_open or care_chat):
+            quiet_after_activity_until = monotonic() + 10.0
 
         frame_idx += 1
         raw_frame = frame.copy()
@@ -579,11 +667,23 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
         run_page_inf = (frame_idx % 2 == 0)
 
         if enable_pose:
-            _process_pose(frame, h, w, pose_detector, tracker, publisher, run_pose_inf, pose_cache, speaker, announce, *pose_thresholds)
+            _, _, posture = _process_pose(frame, h, w, pose_detector, tracker, publisher,
+                                          run_pose_inf, pose_cache, speaker, announce, *pose_thresholds)
+            if run_pose_inf:
+                if posture["state"] == "NO_POSE":
+                    bad_posture_visible = False
+                elif posture["state"] != "GOOD":
+                    bad_posture_visible = True
+                    speaker.observe_posture(False)
+                elif bad_posture_visible:
+                    if speaker.observe_posture(True):
+                        praise_until = monotonic() + 3.0
+                    bad_posture_visible = False
 
         if enable_attention:
             _process_attention(frame, h, w, face_detector, publisher,
-                               drowsy_tracker, distract_tracker, run_attn_inf, face_cache, speaker, announce, min_ear)
+                               drowsy_tracker, distract_tracker, run_attn_inf, face_cache, speaker, announce, min_ear,
+                               no_face_seconds)
 
         warped = None
         if enable_gate:
@@ -601,17 +701,119 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
         cv2.putText(frame, f"FPS: {smoothed_fps:.1f}  Mode: {'+'.join(mode_label)}",
                     (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (255, 255, 255), 2)
         if tutor and (llm_state["busy"] or llm_state["status"]):
-            llm_text = ("AI: dang doc trang vo..." if llm_state["busy"]
-                        else f"AI: {llm_state['status']} ({llm_state['latency_ms'] / 1000:.1f}s) - xem console")
+            if llm_state["busy"]:
+                llm_text = "AI: dang doc trang vo..."
+            else:
+                llm_text = (f"AI: {llm_state['status']} ({format_latency(llm_state.get('latency_ms'))})"
+                            " - xem console")
             cv2.putText(frame, llm_text, (20, 196), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 2)
             cv2.putText(frame, f"Phien: {tutor.session_id} ({tutor.turns} luot)", (20, 222),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.5, (200, 200, 200), 1)
 
-        _draw_monitor_alerts(frame, alerts, monotonic())
+        quiet_remaining = speaker.quiet_seconds_remaining()
+        if quiet_remaining:
+            minutes, seconds = divmod(quiet_remaining, 60)
+            cv2.putText(frame, f"Yen lang {minutes:02d}:{seconds:02d} [z]",
+                        (20, max(25, h - 40)), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.55, (255, 225, 140), 2)
+        if monotonic() < praise_until and not quiet_remaining:
+            cv2.putText(frame, "Con tu chinh lai tu the roi!",
+                        (20, max(25, h - 40)), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.55, (100, 235, 100), 2)
+        visual_now = monotonic()
+        care_busy = (capture is not None or llm_state["busy"] or teach_back.round_open
+                     or care_chat or brain_break.round_open or not followup_queue.empty() or not speaker.is_idle()
+                     or visual_now < max(quiet_after_activity_until, break_until))
+        event = care_schedule.update(
+            visual_now,
+            busy=care_busy or visual_now < next_care_after_manual_break,
+            snoozed=bool(quiet_remaining),
+        )
+        if event:
+            play_care_event(event, visual_now)
+        if visual_now >= next_letter_check:
+            letter_box.peek()
+            next_letter_check = visual_now + 5.0
+        _draw_monitor_alerts(frame, alerts, visual_now)
+        if show_face and visual_now >= next_face_frame:
+            visual_nudge = any(expiry > visual_now for _, expiry in alerts.values())
+            mood = ("snooze" if quiet_remaining else "thinking" if llm_state["busy"] else
+                    "care" if care_chat else care_mood if visual_now < care_mood_until else
+                    "break" if visual_now < break_until else "praise" if visual_now < praise_until else
+                    "nudge" if visual_nudge else
+                    teach_mood if visual_now < teach_mood_until else
+                    "letter" if letter_box.pending or visual_now < letter_visible_until else "idle")
+            cv2.imshow("Mat Robot", face_renderer.render(
+                mood=mood, now=visual_now, snooze_seconds=quiet_remaining,
+                visual_nudge=visual_nudge,
+            ))
+            next_face_frame = visual_now + 1.0 / 6.0
         cv2.imshow("Robot Hoc Tap - Monitor", frame)
         key = cv2.waitKey(1) & 0xFF
         if key == ord('q'):
             break
+        elif key == ord('r'):
+            if not care_busy and not quiet_remaining:
+                now = monotonic()
+                play_care_event({"kind": "break", "mood": "break", "text": BREAK_TEXTS[0]}, now)
+                next_care_after_manual_break = now + 600.0
+        elif key == ord('l'):
+            if capture is None and not llm_state["busy"] and speaker.is_idle() and not care_chat and not brain_break.round_open:
+                letter = letter_box.peek()
+                if letter and enable_tts and speaker.say(f"Ba mẹ gửi thư cho con. {letter}"):
+                    letter_box.ack()
+                    letter_visible_until = monotonic() + 6.0
+                elif letter:
+                    print("Có thư ba mẹ. Bật loa rồi nhấn l để nghe.")
+                else:
+                    print("Hiện chưa có thư mới.")
+        elif key == ord('f'):
+            show_face = not show_face
+            if not show_face:
+                cv2.destroyWindow("Mat Robot")
+        elif enable_gate and key == ord('x'):
+            show_xray = not show_xray
+            if show_xray:
+                cv2.imshow("Privacy X-Ray", render_privacy_xray(
+                    xray_source, xray_result, saved_count, "Preview local, khong gui payload",
+                ))
+            else:
+                cv2.destroyWindow("Privacy X-Ray")
+        elif has_terminal_input and key == ord('v') and not care_chat:
+            if brain_break.round_open:
+                quiz = brain_break.give_up()
+                print(quiz["reply"])
+                speaker.say(quiz["reply"])
+            elif (capture is None and not llm_state["busy"] and not teach_back.round_open
+                  and followup_queue.empty() and not quiet_remaining):
+                quiz = brain_break.start_round()
+                break_until = max(break_until, monotonic() + 180.0)
+                print(f"{quiz['text']} Gõ câu trả lời rồi nhấn Enter.")
+                speaker.say(quiz["text"])
+        elif has_terminal_input and key == ord('t'):
+            if care_chat:
+                care_chat = False
+                print("Đã kết thúc tâm sự. Con có thể quay lại bài đang dở.")
+            elif capture is None and not llm_state["busy"] and followup_queue.empty():
+                teach_back.end_round()
+                brain_break.end_round()
+                care_chat = True
+                care_chat_turns = 0
+                greeting = "Robot đang nghe con. Con muốn kể điều gì?"
+                print(greeting)
+                speaker.say(greeting)
+        elif has_terminal_input and key == ord('g') and not care_chat and not brain_break.round_open:
+            if teach_back.round_open:
+                teach_back.end_round()
+                teach_mood_until = 0.0
+                print("[Bé làm thầy] Đã kết thúc lượt chơi.")
+            elif capture is None and not llm_state["busy"] and followup_queue.empty():
+                activity = teach_back.start_round()
+                teach_mood, teach_mood_until = "thinking", monotonic() + 5
+                print(f"\n{activity['text']} Gõ câu trả lời rồi nhấn Enter.")
+                speaker.say(activity["text"])
+        elif key == ord('z'):
+            speaker.toggle_quiet_mode()
         elif enable_gate and key == ord('m'):
             auto_anonymize = not auto_anonymize
             print(f"🔄 Chế độ Auto-Anonymize (Tự động xóa mặt): {'BẬT' if auto_anonymize else 'TẮT (Chặn nghiêm ngặt)'}")
@@ -635,15 +837,24 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                 is_page_crop=last_capture_is_page,
             )
             _show_gate_subwindow(privacy_gate, last_captured_target, last_gate_res, subwin_moved)
-        elif enable_gate and key == ord('n'):
+        elif enable_gate and key == ord('n') and not care_chat:
+            brain_break.end_round()
+            teach_back.end_round()
+            teach_mood_until = 0.0
             if tutor is None:
                 print("Chế độ đọc trang vở đang tắt nên không có phiên học để đổi.")
             else:
+                was_busy = llm_state["busy"]
                 sid = tutor.start_new_session(reason="manual")
                 last_page_signature = None
                 print(f"[SESSION] {sid} · 0 lượt (phiên mới — đã xoá ngữ cảnh bài cũ)")
+                if was_busy:
+                    print("   ⏳ Lượt AI đang chờ sẽ trả lời xong nhưng KHÔNG được ghi vào phiên mới.")
                 speaker.say("Mình sang bài mới nhé con.")
-        elif enable_gate and key == ord('c'):
+        elif enable_gate and key == ord('c') and not care_chat:
+            brain_break.end_round()
+            teach_back.end_round()
+            teach_mood_until = 0.0
             if capture is not None or llm_state["busy"]:
                 print("Robot đang xử lý yêu cầu trước, con đợi một chút nhé.")
             elif check_escalation(page_question)["needs_escalation"]:
@@ -682,9 +893,42 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                 cv2.imwrite(path, save_img)
                 print(f"🚫 [BLOCKED] Đã lưu mẫu bị chặn: {path}")
 
-        # Lượt hỏi tiếp bằng chữ (issue #21): chỉ xử lý khi robot đang rảnh.
-        if tutor is not None and not llm_state["busy"] and not followup_queue.empty():
-            _start_followup(followup_queue.get_nowait(), tutor, publisher, speaker, llm_state)
+        # Lượt hỏi tiếp bằng chữ (issue #21): chỉ nhận khi robot đang rảnh VÀ không chạy CaptureRetry.
+        if can_accept_followup(tutor, capture, llm_state["busy"], followup_queue.empty()):
+            question, reply_mode = followup_queue.get_nowait()
+            quiet_after_activity_until = monotonic() + 10.0
+            if check_escalation(question)["needs_escalation"]:
+                care_chat = False
+                brain_break.end_round()
+                teach_back.end_round()
+                teach_mood_until = 0.0
+                _start_followup(question, tutor, publisher, speaker, llm_state)
+            elif reply_mode == "care" or care_chat:
+                response = (
+                    "Cảm ơn con đã kể. Con muốn nghỉ một lát hay kể thêm cho Robot nghe?"
+                    if care_chat_turns == 0 else
+                    "Robot nghe con. Nếu con muốn được giúp, mình có thể kể với ba mẹ "
+                    "hoặc thầy cô mà con tin nhé."
+                )
+                if care_chat:
+                    care_chat_turns += 1
+                    print(response)
+                    speaker.say(response)
+            elif reply_mode == "quiz" or brain_break.round_open:
+                if brain_break.round_open:
+                    quiz = brain_break.handle_reply(question)
+                    care_mood, care_mood_until = quiz["mood"], monotonic() + 5.0
+                    print(quiz["reply"])
+                    speaker.say(quiz["reply"])
+            elif teach_back.round_open:
+                feedback = teach_back.handle_reply(question)
+                teach_mood, teach_mood_until = feedback["mood"], monotonic() + 5
+                print(f"[Bé làm thầy] {feedback['reply']}")
+                speaker.say(feedback["reply"])
+            else:
+                teach_back.end_round()
+                teach_mood_until = 0.0
+                _start_followup(question, tutor, publisher, speaker, llm_state)
 
         if capture is None:
             continue
@@ -698,17 +942,22 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             ),
         )
         if result is not None:
-            previous_code = capture_result["status_code"] if capture_result else None
             capture_result = last_gate_res = result
             last_captured_target = candidate.copy()
             last_capture_is_page = True
             _show_gate_subwindow(privacy_gate, last_captured_target, result, subwin_moved)
-            print(f"[Chụp trang] {result['status_code']}: {result['reason']}")
-            if not finished and result["status_code"] != previous_code:
-                speaker.say(result["reason"])
+            xray_source, xray_result = last_captured_target, result
+            if show_xray:
+                cv2.imshow("Privacy X-Ray", render_privacy_xray(
+                    xray_source, xray_result, saved_count, "Preview local, khong gui payload",
+                ))
+            print(f"[Chụp trang] {result['status_code']}: {result['reason']}"
+                  + (f" (nét {result['blur_score']:.0f}/{privacy_gate.min_blur_score:.0f})"
+                     if result.get("blur_score") is not None else ""))
         if not finished:
             continue
         capture = None
+        quiet_after_activity_until = monotonic() + 10.0
         if result and result["is_safe"] and result.get("sanitized_image") is not None:
             # Đổi sang trang KHÁC thì mở phiên mới để không nhớ lẫn bài cũ (issue #21).
             if tutor is not None:
@@ -722,7 +971,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             threading.Thread(
                 target=_ask_llm_in_background,
                 args=(tutor, publisher, optimized["image_bytes"], optimized["estimated_tokens"],
-                      page_question, capture_started, llm_state),
+                      page_question, capture_started, llm_state, speaker),
                 daemon=True,
             ).start()
         else:

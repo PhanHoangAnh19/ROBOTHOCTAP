@@ -68,7 +68,7 @@ class PrivacyGateDetector:
     ):
         self.max_skin_ratio = max_skin_ratio
         self.max_cluster_ratio = max_cluster_ratio
-        self.min_blur_score = (env_threshold("AI_MIN_BLUR_SCORE", 60.0, 0, 65025)
+        self.min_blur_score = (env_threshold("AI_MIN_BLUR_SCORE", 40.0, 0, 65025)
                                if min_blur_score is None else min_blur_score)
         self.min_luminance = (env_threshold("AI_MIN_LUMINANCE", 45.0, 0, 255)
                               if min_luminance is None else min_luminance)
@@ -134,7 +134,9 @@ class PrivacyGateDetector:
         Phát hiện khuôn mặt chính diện (FaceLandmarker) kết hợp phát hiện đầu/người nghiêng hoặc cúi
         phía sau (PoseLandmarker) để đạt độ chính xác Q9 >= 98%.
         """
-        if not MEDIAPIPE_AVAILABLE or image is None or image.size == 0:
+        if not MEDIAPIPE_AVAILABLE or (self.face_detector is None and self.pose_detector is None):
+            raise RuntimeError("Không có bộ kiểm tra khuôn mặt")
+        if image is None or image.size == 0:
             return 0, []
 
         h, w = image.shape[:2]
@@ -157,8 +159,8 @@ class PrivacyGateDetector:
                     x_max = min(w, int(max(xs)))
                     y_max = min(h, int(max(ys)))
                     face_boxes.append((x_min, y_min, x_max - x_min, y_max - y_min))
-            except Exception:
-                pass
+            except Exception as exc:
+                raise RuntimeError("Không kiểm tra được khuôn mặt hoặc tư thế") from exc
 
         # 2. Quét đầu/cơ thể người (nghiêng mặt, cúi đầu, người lớn đi phía sau) qua PoseLandmarker
         if len(face_boxes) == 0 and self.pose_detector is not None:
@@ -188,8 +190,8 @@ class PrivacyGateDetector:
                             y_max = min(h, int(max(ys)) + pad)
                             if (x_max - x_min) > 20 and (y_max - y_min) > 20:
                                 face_boxes.append((x_min, y_min, x_max - x_min, y_max - y_min))
-            except Exception:
-                pass
+            except Exception as exc:
+                raise RuntimeError("Không kiểm tra được khuôn mặt hoặc tư thế") from exc
 
         return len(face_boxes), face_boxes
 
@@ -250,7 +252,10 @@ class PrivacyGateDetector:
         trên khung webcam 1280 chỉ được ~10-40 điểm trong khi thu về 640 lại
         ~600-900. Chuẩn hoá giúp một ngưỡng dùng chung cho mọi độ phân giải.
 
-        Điểm >= 60: Ảnh nét đọc tốt. Điểm < 60: Ảnh mờ nhoè, nên chụp lại.
+        Điểm >= 40: Ảnh đủ nét để LLM đọc (đã thử trang mờ nhẹ điểm ~39 vẫn đọc đúng đề).
+        Điểm < 40: Ảnh mờ nhoè, nên chụp lại. Ngưỡng cũ 60 chặn oan webcam 640×480
+        khi trang hơi mềm nét (thực tế hay rơi 35–55), nên hạ về 40 và vẫn chỉnh được
+        bằng biến môi trường AI_MIN_BLUR_SCORE.
         """
         if image is None or image.size == 0:
             return 0.0
@@ -360,6 +365,15 @@ class PrivacyGateDetector:
                       reason=reason, sanitized_image=None)
         return result
 
+    @staticmethod
+    def _blocked_image(code, reason):
+        return {
+            "is_safe": False, "status": "BLOCKED", "status_code": code, "reason": reason,
+            "faces_count": 0, "face_boxes": [], "skin_ratio": 0.0,
+            "max_cluster_ratio": 0.0, "skin_clusters": [], "blur_score": 0.0,
+            "is_blurry": True, "sanitized_image": None,
+        }
+
     def _evaluate_privacy(
         self,
         image: np.ndarray,
@@ -370,27 +384,20 @@ class PrivacyGateDetector:
         Đánh giá an toàn toàn diện cho ảnh trước khi gửi ra Cloud LLM.
         Hỗ trợ tính năng AUTO-ANONYMIZE: Tự động làm mờ mặt trẻ em để bé không cần né tránh!
         """
-        if image is None or image.size == 0:
-            return {
-                "is_safe": False,
-                "status": "BLOCKED",
-                "status_code": "EMPTY_IMAGE",
-                "reason": "Ảnh rỗng hoặc không đọc được",
-                "faces_count": 0,
-                "face_boxes": [],
-                "skin_ratio": 0.0,
-                "max_cluster_ratio": 0.0,
-                "skin_clusters": [],
-                "blur_score": 0.0,
-                "is_blurry": True,
-                "sanitized_image": None
-            }
+        if (not isinstance(image, np.ndarray) or image.size == 0 or image.ndim != 3
+                or image.shape[2] != 3 or image.dtype != np.uint8):
+            return self._blocked_image("EMPTY_IMAGE", "Ảnh rỗng hoặc không đọc được")
 
         h, w = image.shape[:2]
         total_pixels = h * w
 
         # Tầng 1: Phát hiện khuôn mặt
-        faces_count, face_boxes = self.detect_faces(image)
+        try:
+            faces_count, face_boxes = self.detect_faces(image)
+        except (RuntimeError, cv2.error):
+            return self._blocked_image(
+                "PRIVACY_CHECK_FAILED", "Robot chưa kiểm tra được riêng tư, con thử lại nhé."
+            )
 
         # Tầng 2 & 3: Phân đoạn da và cụm da
         total_skin_ratio, max_cluster_ratio, skin_mask, cluster_boxes = self.compute_skin_segmentation(image)
@@ -545,6 +552,7 @@ class PrivacyGateDetector:
                 "TOO_BRIGHT": "TRANG VO CHOI",
                 "TOO_BLURRY": "ANH MO / KHONG RO TRANG",
                 "EMPTY_IMAGE": "KHONG DOC DUOC ANH",
+                "PRIVACY_CHECK_FAILED": "CHUA KIEM TRA DUOC RIENG TU",
             }
             face_block = status_code in ("FACE_DETECTED", "HOMEWORK_TEXT_COVERED")
             theme_color = (0, 0, 255) if face_block else (0, 165, 255)

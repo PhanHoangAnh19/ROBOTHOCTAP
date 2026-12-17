@@ -46,3 +46,6 @@ videos/
 *.xlsx
 *.xls
 ~$*
+
+# Private letter configured per device
+/ai/family_letter.txt
