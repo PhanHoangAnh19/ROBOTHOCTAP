@@ -7,20 +7,14 @@ def order_points(pts):
     Sắp xếp 4 tọa độ góc theo thứ tự chuẩn:
     [Top-Left, Top-Right, Bottom-Right, Bottom-Left]
     """
-    rect = np.zeros((4, 2), dtype="float32")
-    pts = np.array(pts, dtype="float32")
-
-    # Điểm Top-Left có tổng (x + y) nhỏ nhất, Bottom-Right có tổng (x + y) lớn nhất
-    s = pts.sum(axis=1)
-    rect[0] = pts[np.argmin(s)]
-    rect[2] = pts[np.argmax(s)]
-
-    # Điểm Top-Right có hiệu (y - x) nhỏ nhất, Bottom-Left có hiệu (y - x) lớn nhất
-    diff = np.diff(pts, axis=1)
-    rect[1] = pts[np.argmin(diff)]
-    rect[3] = pts[np.argmax(diff)]
-
-    return rect
+    points = np.asarray(pts, dtype=np.float32).reshape(4, 2)
+    center = points.mean(axis=0)
+    offsets = points - center
+    clockwise = points[np.argsort(np.arctan2(offsets[:, 1], offsets[:, 0]))]
+    # Tổng tọa độ xác định góc bắt đầu, còn thứ tự vòng tránh chọn trùng góc
+    # khi trang xoay chéo và nhiều đỉnh có cùng tổng hoặc hiệu tọa độ.
+    first = np.lexsort((clockwise[:, 1], clockwise.sum(axis=1)))[0]
+    return np.roll(clockwise, -int(first), axis=0)
 
 
 def four_point_transform(image, pts):
@@ -71,40 +65,70 @@ def _max_skin_blob_ratio(skin_mask: np.ndarray, total_pixels: int) -> float:
 
 def detect_page_contour(image):
     """
-    Phát hiện trang sách/vở thông minh kết hợp 2 chiến lược:
-      - Chiến lược A (Paper + Ink Content Grouping): Tìm nền giấy sáng màu có chứa
-        chữ viết/hình vẽ/dòng kẻ (Blackhat morphology), loại trừ da người (mặt/tay) và đèn trần.
-        Bắt được sách cực nhạy kể cả khi tay cầm che mất góc hoặc gáy sách hơi cong!
+    Phát hiện trang sách/vở bền vững trong nhiều điều kiện ánh sáng & webcam thực tế:
+      - Chuẩn hoá ảnh làm việc về cạnh dài <= 640px để mọi kernel hình thái học đồng nhất
+        giữa webcam 640×480, 1280×720 và ảnh điện thoại, rồi ánh xạ 4 góc về ảnh gốc HD
+        trước khi cắt phẳng (four_point_transform) để giữ chữ sắc nét tối đa.
+      - Chiến lược A (Paper + Ink Content Grouping): Bắt vùng giấy có chữ/số/ô ly kể cả khi
+        viết bút bi xanh nhạt, bút chì mờ, đèn vàng ấm hoặc tay cầm mép vở.
       - Chiến lược B (Canny Quad + Convex Hull): Bắt tờ giấy phẳng 4 góc rõ nét.
+      - Chiến lược C (Paper Blob trên nền bàn): Bắt trang giấy sáng trên bàn gỗ/tối màu ngay
+        cả khi chữ thưa hoặc viền mờ.
+      - Vẫn loại nghiêm ngặt tường trơn và cảnh có mặt người (wall_with_person).
     """
     if (not isinstance(image, np.ndarray) or image.size == 0 or image.ndim != 3
             or image.shape[2] != 3 or image.dtype != np.uint8):
         return None, None
 
-    h, w = image.shape[:2]
+    orig_h, orig_w = image.shape[:2]
+    max_dim = max(orig_h, orig_w)
+    scale = 640.0 / float(max_dim) if max_dim > 640 else 1.0
+    if scale < 1.0:
+        work = cv2.resize(
+            image,
+            (max(1, int(round(orig_w * scale))), max(1, int(round(orig_h * scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
+    else:
+        work = image
+
+    h, w = work.shape[:2]
     frame_area = h * w
     min_area = frame_area * 0.05
     max_area = frame_area * 0.98
 
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    ycrcb = cv2.cvtColor(image, cv2.COLOR_BGR2YCrCb)
+    gray = cv2.cvtColor(work, cv2.COLOR_BGR2GRAY)
+    hsv = cv2.cvtColor(work, cv2.COLOR_BGR2HSV)
+    ycrcb = cv2.cvtColor(work, cv2.COLOR_BGR2YCrCb)
     blurred = cv2.GaussianBlur(gray, (5, 5), 0)
 
-    # 1. Tạo mặt nạ da người (mặt, cổ, tay) để không bao giờ nhận nhầm mặt người là trang sách
-    skin_hsv = cv2.inRange(hsv, np.array([0, 25, 50], dtype=np.uint8), np.array([25, 255, 255], dtype=np.uint8))
-    skin_ycrcb = cv2.inRange(ycrcb, np.array([0, 133, 77], dtype=np.uint8), np.array([255, 173, 127], dtype=np.uint8))
-    skin_mask = cv2.bitwise_and(skin_hsv, skin_ycrcb)
-    skin_mask = cv2.dilate(skin_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)), iterations=1)
+    # 1. Mặt nạ da người: loại trừ mặt/tay người nhưng không ăn nhầm giấy trắng/kem dưới đèn vàng ấm kể cả vùng đổ bóng
+    # (giấy đèn vàng có tông vàng H >= 17, S <= 95, V >= 80 và Cr <= 145; còn da người thật thiên đỏ-cam H <= 17 hoặc Cr > 145)
+    skin_hsv = cv2.inRange(hsv, np.array([0, 42, 55], dtype=np.uint8), np.array([23, 255, 255], dtype=np.uint8))
+    skin_ycrcb = cv2.inRange(ycrcb, np.array([0, 138, 77], dtype=np.uint8), np.array([255, 175, 127], dtype=np.uint8))
+    warm_paper_hsv = cv2.inRange(hsv, np.array([17, 0, 80], dtype=np.uint8), np.array([32, 95, 255], dtype=np.uint8))
+    warm_paper_cr = cv2.inRange(ycrcb, np.array([0, 0, 0], dtype=np.uint8), np.array([255, 145, 255], dtype=np.uint8))
+    warm_paper_guard = cv2.bitwise_and(warm_paper_hsv, warm_paper_cr)
+    skin_mask = cv2.bitwise_and(cv2.bitwise_and(skin_hsv, skin_ycrcb), cv2.bitwise_not(warm_paper_guard))
+    skin_mask = cv2.morphologyEx(skin_mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)), iterations=1)
+    skin_mask = cv2.dilate(skin_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)), iterations=1)
 
-    # 2. Mặt nạ nền giấy sáng màu (loại bỏ áo tối màu, tóc, da người và bóng đèn chói lóa)
-    paper_mask = cv2.inRange(hsv, np.array([0, 0, 90], dtype=np.uint8), np.array([180, 72, 248], dtype=np.uint8))
+    # 2. Mặt nạ nền giấy: mở V tới 255 (không khoét lỗ giấy trắng dưới đèn) và S tới 110 (chấp nhận giấy kem/đèn vàng)
+    paper_mask = cv2.inRange(hsv, np.array([0, 0, 65], dtype=np.uint8), np.array([180, 110, 255], dtype=np.uint8))
     paper_mask = cv2.bitwise_and(paper_mask, cv2.bitwise_not(skin_mask))
 
-    # 3. Mặt nạ nét chữ / hình vẽ / kẻ ô ly bên trong trang sách (Blackhat morphology)
+    # 3. Mặt nạ nét chữ / ô ly / bút chì nhạt (dùng ảnh làm mượt nhẹ để triệt nhiễu hạt tường, giữ trọn nét bút)
+    soft_gray = cv2.GaussianBlur(gray, (3, 3), 0)
     kernel_bh = cv2.getStructuringElement(cv2.MORPH_RECT, (15, 15))
-    blackhat = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, kernel_bh)
-    _, ink_mask = cv2.threshold(blackhat, 16, 255, cv2.THRESH_BINARY)
+    blackhat = cv2.morphologyEx(soft_gray, cv2.MORPH_BLACKHAT, kernel_bh)
+    _, ink_bh = cv2.threshold(blackhat, 10, 255, cv2.THRESH_BINARY)
+
+    # Kết hợp ngưỡng cục bộ bắt nét mảnh bút bi xanh/bút chì trên nền sáng không đều
+    ink_adapt = cv2.adaptiveThreshold(
+        soft_gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 21, 9
+    )
+    ink_adapt = cv2.morphologyEx(ink_adapt, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (2, 2)), iterations=1)
+    ink_mask = cv2.bitwise_or(ink_bh, ink_adapt)
     ink_mask = cv2.bitwise_and(ink_mask, cv2.bitwise_not(skin_mask))
 
     paper_dil = cv2.dilate(paper_mask, cv2.getStructuringElement(cv2.MORPH_RECT, (11, 11)), iterations=1)
@@ -112,30 +136,40 @@ def detect_page_contour(image):
 
     candidates = []  # list of (hull, is_strict_canny_quad)
 
-    # Chiến lược A: Gom cụm vùng giấy có chứa nét chữ/hình vẽ (bắt nhạy khi cầm sách trên tay)
-    ink_grouped = cv2.dilate(ink_on_paper, cv2.getStructuringElement(cv2.MORPH_RECT, (43, 43)), iterations=2)
+    # Chiến lược A: Gom cụm vùng giấy có chứa nét chữ/hình vẽ (bắt nhạy khi cầm sách trên tay hoặc đèn lệch)
+    ink_grouped = cv2.dilate(ink_on_paper, cv2.getStructuringElement(cv2.MORPH_RECT, (37, 37)), iterations=2)
     page_blob = cv2.bitwise_and(ink_grouped, paper_dil)
-    page_blob = cv2.morphologyEx(page_blob, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (23, 23)), iterations=2)
-    cnts_b, _ = cv2.findContours(page_blob, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    for c in cnts_b:
+    page_blob = cv2.morphologyEx(page_blob, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (21, 21)), iterations=2)
+    cnts_a, _ = cv2.findContours(page_blob, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    for c in cnts_a:
         hull = cv2.convexHull(c)
         area = cv2.contourArea(hull)
         if min_area <= area <= max_area:
             candidates.append((hull, False))
 
     # Chiến lược B: Canny đa ngưỡng + Convex Hull
-    for low, high in [(20, 70), (35, 110)]:
+    for low, high in [(18, 60), (35, 110)]:
         edged = cv2.Canny(blurred, low, high)
         closed = cv2.morphologyEx(edged, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5)), iterations=2)
-        cnts, _ = cv2.findContours(closed, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-        for c in cnts:
+        cnts_b, _ = cv2.findContours(closed, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+        for c in cnts_b:
             hull = cv2.convexHull(c)
             area = cv2.contourArea(hull)
             if min_area <= area <= max_area:
                 candidates.append((hull, True))
 
+    # Chiến lược C: Khối giấy sáng nổi bật trên nền bàn tối/gỗ (hữu ích khi vở ít chữ hoặc biên mờ)
+    paper_clean = cv2.morphologyEx(paper_mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7)), iterations=1)
+    paper_clean = cv2.morphologyEx(paper_clean, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (15, 15)), iterations=2)
+    cnts_c, _ = cv2.findContours(paper_clean, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    for c in cnts_c:
+        hull = cv2.convexHull(c)
+        area = cv2.contourArea(hull)
+        if min_area <= area <= max_area:
+            candidates.append((hull, False))
+
     # Ưu tiên ứng viên có diện tích lớn nhất (cả trang sách thay vì 1 khung nhỏ)
-    candidates = sorted(candidates, key=lambda item: cv2.contourArea(item[0]), reverse=True)[:12]
+    candidates = sorted(candidates, key=lambda item: cv2.contourArea(item[0]), reverse=True)[:16]
 
     best_corners = None
     for hull, is_canny in candidates:
@@ -164,12 +198,12 @@ def detect_page_contour(image):
         max_w, min_w = max(w_a, w_b), min(w_a, w_b)
         max_h, min_h = max(h_a, h_b), min(h_a, h_b)
 
-        if min_w < 70 or min_h < 70:
+        if min_w < 60 or min_h < 60:
             continue
         aspect = max_w / max(1.0, max_h)
-        if not (0.40 <= aspect <= 2.4):
+        if not (0.38 <= aspect <= 2.6):
             continue
-        if (max_w / max(1.0, min_w)) > 2.3 or (max_h / max(1.0, min_h)) > 2.3:
+        if (max_w / max(1.0, min_w)) > 2.4 or (max_h / max(1.0, min_h)) > 2.4:
             continue
 
         # Đếm số góc sát mép khung hình (tờ A4 giơ gần cam có thể chạm 3-4 mép nếu có chữ thật)
@@ -186,18 +220,18 @@ def detect_page_contour(image):
         skin_in_quad_mask = cv2.bitwise_and(skin_mask, quad_mask)
         skin_in_quad = cv2.countNonZero(skin_in_quad_mask) / quad_pixels
 
-        if skin_in_quad >= 0.12 or _max_skin_blob_ratio(skin_in_quad_mask, quad_pixels) >= 0.06:
+        if skin_in_quad >= 0.14 or _max_skin_blob_ratio(skin_in_quad_mask, quad_pixels) >= 0.06:
             continue
 
-        # Điều kiện 1: Trang sách có chữ/hình vẽ/ô ly bên trong (kể cả khi cầm gần chạm mép hoặc tay che góc)
-        min_paper = 0.65 if touches >= 3 else 0.42
-        min_ink = 0.016 if touches >= 3 else 0.015
+        # Điều kiện 1: Trang sách có chữ/hình vẽ/ô ly bên trong (bắt được cả nét bút chì/bút bi mảnh)
+        min_paper = 0.58 if touches >= 3 else 0.40
+        min_ink = 0.010 if touches >= 3 else 0.008
         if paper_in_quad >= min_paper and ink_in_quad >= min_ink:
             best_corners = rect_ord
             break
 
         # Điều kiện 2: Tờ giấy trắng tinh nằm trọn vẹn 4 góc trong khung hình (touches <= 1)
-        if exact_quad and is_canny and touches <= 1 and paper_in_quad >= 0.65:
+        if exact_quad and touches <= 1 and paper_in_quad >= 0.65:
             best_corners = rect_ord
             break
 
@@ -226,8 +260,8 @@ def detect_page_contour(image):
         )
 
         if (
-            roi_paper >= 0.65
-            and roi_ink >= 0.018
+            roi_paper >= 0.60
+            and roi_ink >= 0.010
             and roi_skin < 0.08
             and roi_skin_blob < 0.06
             and max_quad_skin < 0.15
@@ -238,7 +272,11 @@ def detect_page_contour(image):
             )
 
     if best_corners is not None:
-        warped, size = four_point_transform(image, best_corners)
+        if scale < 1.0:
+            best_corners = best_corners / float(scale)
+            best_corners[:, 0] = np.clip(best_corners[:, 0], 0, orig_w - 1)
+            best_corners[:, 1] = np.clip(best_corners[:, 1], 0, orig_h - 1)
+        warped, _ = four_point_transform(image, best_corners)
         return best_corners, warped
 
     return None, None

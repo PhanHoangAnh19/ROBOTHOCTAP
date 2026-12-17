@@ -145,6 +145,33 @@ def _load_face_detector():
 # XỬ LÝ TỪNG FRAME (CÓ CACHE TỐI ƯU FPS)
 # ──────────────────────────────────────────────
 
+def _landmark_input(frame):
+    h, w = frame.shape[:2]
+    if w > 640:
+        frame = cv2.resize(frame, (640, max(1, round(h * 640 / w))), interpolation=cv2.INTER_AREA)
+    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    return mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+
+
+def _center_page_candidate(frame):
+    """Chỉ xét vùng giữa khi người dùng chủ động chụp và không tìm thấy cạnh giấy."""
+    h, w = frame.shape[:2]
+    ix, iy = round(w * 0.07), round(h * 0.07)
+    crop = frame[iy:h - iy, ix:w - ix]
+    if min(crop.shape[:2]) < 64:
+        return None
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    if gray.shape[1] > 640:
+        gray = cv2.resize(gray, (640, max(1, round(gray.shape[0] * 640 / gray.shape[1]))),
+                          interpolation=cv2.INTER_AREA)
+    if np.count_nonzero(gray >= 100) < 0.55 * gray.size:
+        return None
+    ink = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, np.ones((15, 15), np.uint8))
+    if np.count_nonzero(ink >= 18) < 0.006 * gray.size:
+        return None
+    return crop
+
+
 LEFT_EYE_INDICES  = [33, 160, 158, 133, 153, 144]
 RIGHT_EYE_INDICES = [362, 385, 387, 263, 373, 380]
 
@@ -153,8 +180,7 @@ def _process_pose(frame, h, w, detector, tracker, publisher, run_inference: bool
                   min_visibility=0.5, max_neck_angle=25.0, max_shoulder_angle=10.0):
     """Phát hiện tư thế ngồi (chạy inference xen kẽ để giữ FPS cao 15-20 FPS)."""
     if run_inference:
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        pose_cache["result"] = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb))
+        pose_cache["result"] = detector.detect(_landmark_input(frame))
 
     result = pose_cache.get("result")
     is_bad, reasons, neck_angle, shoulder_angle = False, [], 0.0, 0.0
@@ -224,8 +250,7 @@ def _process_attention(frame, h, w, detector, publisher,
     với thời gian chờ cooldown 120s (2 phút) đồng bộ với phần tư thế ngồi.
     """
     if run_inference:
-        rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        face_cache["result"] = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb))
+        face_cache["result"] = detector.detect(_landmark_input(frame))
 
     result = face_cache.get("result")
     has_face = bool(result and result.face_landmarks)
@@ -337,7 +362,8 @@ def _process_page_and_gate(frame, raw_frame, h, w, stability_detector, last_gate
     gate_color = (255, 200, 0) if last_gate_result["status_code"] == "PASSED_AUTO_ANONYMIZED" else \
                  (0, 255, 0) if last_gate_result["is_safe"] else (0, 100, 255)
 
-    page_str = f"Trang vo: {stability['status_msg']}"
+    page_str = (f"Trang vo: {stability['status_msg']} | Bam c" if corners is not None
+                else "Dat vo o giua - bam c de chup")
     gate_str = f"[GATE] {last_gate_result['status']} | Auto-Blur:{'ON' if auto_anonymize else 'OFF'} ({anonymize_mode.upper()})"
 
     cv2.putText(frame, f"[PAGE] {page_str}",
@@ -507,6 +533,12 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
         print("⚠️ Không mở được webcam!")
         return
 
+    try:
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+    except (AttributeError, cv2.error):
+        pass  # Một số camera/backend chỉ cho dùng độ phân giải mặc định.
+
     speaker = VietnameseSpeaker(enabled=enable_tts)
     pose_thresholds = (
         env_threshold("AI_POSE_MIN_VISIBILITY", 0.5, 0, 1),
@@ -667,7 +699,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
         both_heavy = enable_pose and enable_attention
         run_pose_inf = True if not both_heavy else (frame_idx % 2 == 0)
         run_attn_inf = True if not both_heavy else (frame_idx % 2 == 1)
-        run_page_inf = (frame_idx % 2 == 0)
+        run_page_inf = capture is not None or frame_idx % 2 == 0
 
         if enable_pose:
             _, _, posture = _process_pose(frame, h, w, pose_detector, tracker, publisher,
@@ -941,10 +973,14 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
         if capture is None:
             continue
 
-        # Chỉ kiểm ảnh vừa deskew. Lượt thử lại chờ trang ổn định.
-        candidate = warped if run_page_inf and (capture_result is None or stability["is_stable"]) else None
+        # Chỉ dùng ảnh ở frame hiện tại, không tái sử dụng crop ở frame cache.
+        capture_now = time.perf_counter()
+        candidate = warped if run_page_inf else None
+        if (candidate is None and capture_now - capture_started >= 1.5
+                and capture_now >= capture.next_frame_at):
+            candidate = _center_page_candidate(raw_frame)
         result, finished = capture.step(
-            time.perf_counter(), candidate,
+            capture_now, candidate,
             lambda image: privacy_gate.evaluate_image(
                 image, auto_anonymize=auto_anonymize, anonymize_mode=anonymize_mode
             ),

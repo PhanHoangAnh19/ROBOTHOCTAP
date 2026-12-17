@@ -27,12 +27,19 @@ class PageStabilityDetector:
             return 0.0
 
         hsv = cv2.cvtColor(warped_page, cv2.COLOR_BGR2HSV)
-        mask_hsv = cv2.inRange(hsv, np.array([0, 30, 60], dtype=np.uint8), np.array([25, 200, 255], dtype=np.uint8))
+        mask_hsv = cv2.inRange(hsv, np.array([0, 42, 55], dtype=np.uint8), np.array([23, 255, 255], dtype=np.uint8))
 
         ycrcb = cv2.cvtColor(warped_page, cv2.COLOR_BGR2YCrCb)
-        mask_ycrcb = cv2.inRange(ycrcb, np.array([0, 135, 77], dtype=np.uint8), np.array([255, 173, 127], dtype=np.uint8))
+        mask_ycrcb = cv2.inRange(ycrcb, np.array([0, 138, 77], dtype=np.uint8), np.array([255, 175, 127], dtype=np.uint8))
 
-        mask = cv2.bitwise_and(mask_hsv, mask_ycrcb)
+        # Loại trừ giấy kem/vàng nhạt dưới đèn học (kể cả vùng đổ bóng V>=80, H>=17, S<=95, Cr<=145) khỏi mặt nạ da tay
+        warm_paper_hsv = cv2.inRange(hsv, np.array([17, 0, 80], dtype=np.uint8), np.array([32, 95, 255], dtype=np.uint8))
+        warm_paper_cr = cv2.inRange(ycrcb, np.array([0, 0, 0], dtype=np.uint8), np.array([255, 145, 255], dtype=np.uint8))
+        warm_paper_guard = cv2.bitwise_and(warm_paper_hsv, warm_paper_cr)
+
+        mask = cv2.bitwise_and(cv2.bitwise_and(mask_hsv, mask_ycrcb), cv2.bitwise_not(warm_paper_guard))
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel, iterations=1)
         skin_pixels = cv2.countNonZero(mask)
         total_pixels = warped_page.shape[0] * warped_page.shape[1]
 

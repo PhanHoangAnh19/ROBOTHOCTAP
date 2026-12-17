@@ -11,10 +11,10 @@ for p in [PROJECT_ROOT, CURRENT_DIR]:
         sys.path.insert(0, p)
 
 try:
-    from ai.detectors.page_deskew import detect_page_contour
+    from ai.detectors.page_deskew import detect_page_contour, order_points
     from ai.detectors.page_stability import PageStabilityDetector
 except ImportError:
-    from detectors.page_deskew import detect_page_contour
+    from detectors.page_deskew import detect_page_contour, order_points
     from detectors.page_stability import PageStabilityDetector
 
 def run_page_deskew_demo():
@@ -113,3 +113,23 @@ def run_page_deskew_demo():
 
 if __name__ == "__main__":
     run_page_deskew_demo()
+
+
+def test_bright_white_page_is_detected():
+    image = np.full((480, 640, 3), 55, np.uint8)
+    cv2.rectangle(image, (170, 40), (470, 440), (255, 255, 255), -1)
+    cv2.putText(image, "35 + 19", (210, 160), cv2.FONT_HERSHEY_SIMPLEX, 1, (40, 40, 40), 2)
+    corners, cropped = detect_page_contour(image)
+    assert corners is not None
+    assert 290 <= cropped.shape[1] <= 315
+    assert 390 <= cropped.shape[0] <= 415
+
+
+def test_corner_order_keeps_all_four_points_on_diagonal_page():
+    ordered = order_points([[220, 120], [20, 120], [120, 20], [120, 220]])
+    assert ordered.tolist() == [[120, 20], [220, 120], [120, 220], [20, 120]]
+
+
+def test_uniform_bright_frame_is_not_a_page():
+    corners, cropped = detect_page_contour(np.full((480, 640, 3), 255, np.uint8))
+    assert corners is None and cropped is None

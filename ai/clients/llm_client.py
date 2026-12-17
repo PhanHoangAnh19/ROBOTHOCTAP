@@ -41,11 +41,14 @@ SESSION_MAX_TURNS = 5
 SESSION_IDLE_SECONDS = 600.0
 SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 PAGE_INSTRUCTION = (
-    "Đọc ảnh của lượt hiện tại trước khi trả lời. Nêu ngắn gọn phần đề bài thực sự "
+    "Đọc ảnh của lượt hiện tại trước khi trả lời. Đây là vở tiểu học Việt Nam: "
+    "trang có thể hơi nghiêng, có ô ly/kẻ dòng, chữ bút chì nhạt hoặc bút bi xanh, "
+    "có chữ gạch xóa/nháp. Hãy bám sát nét chữ thật trên ảnh, ưu tiên đọc chính xác "
+    "các con số, phép tính và dấu câu trước khi nêu ngắn gọn phần đề bài thực sự "
     "đọc được, rồi gợi ý bước đầu. Dùng các lượt trước để hiểu câu hỏi nối tiếp, "
     "nhưng đừng lấy đề cũ thay cho chữ trên ảnh mới. Nếu chữ không đọc được, "
     "nói rõ phần nào chưa đọc được và nhờ đưa trang gần hơn hoặc chụp lại. "
-    "Không đoán chữ hoặc số bị mờ."
+    "Không đoán chữ hoặc số bị mờ; chỗ đã gạch xóa/nháp không tính là đề chính."
 )
 # Lượt hỏi tiếp bằng chữ không có ảnh mới: nếu dùng PAGE_INSTRUCTION, model sẽ trả lời
 # "không có ảnh" thay vì giải thích tiếp — đúng lỗi gặp khi đo Q8/#21.

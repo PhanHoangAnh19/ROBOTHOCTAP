@@ -21,8 +21,16 @@ import numpy as np
 
 DEFAULT_MAX_WIDTH    = 520    # px — thu nhỏ cả ảnh Pi Camera/điện thoại (1280px) lẫn webcam (640px)
 DEFAULT_JPEG_QUALITY = 70     # 0–100, tối ưu dung lượng giảm >= 70% so với JPEG gốc Q95
-CLAHE_CLIP_LIMIT     = 2.0    # Giới hạn khuếch đại CLAHE giữ chữ nét mà không tăng nhiễu hạt JPEG
+CLAHE_CLIP_LIMIT     = 2.2    # Giới hạn khuếch đại CLAHE giữ chữ nét mà không tăng nhiễu hạt JPEG
 CLAHE_TILE_GRID      = (8, 8) # Kích thước ô lưới CLAHE
+# Làm đều sáng trên kênh L: ước lượng nền sáng từ ảnh thu nhỏ rồi trộn nhẹ
+# để giấy dưới bóng đèn/bóng tay sáng đều mà không tạo quầng quanh nét chữ.
+ILLUMINATION_STRENGTH = 0.45
+ILLUMINATION_SMALL_WIDTH = 96
+# Unsharp Mask nhẹ trên kênh L: tăng độ sắc nét bút chì/bút bi xanh mờ,
+# amount nhỏ (0.30) + sigma 1.0 để hạn chế nhiễu hạt và quầng trắng.
+UNSHARP_AMOUNT = 0.30
+UNSHARP_SIGMA  = 1.0
 
 
 # ──────────────────────────────────────────────
@@ -51,26 +59,76 @@ def downscale(image: np.ndarray, max_width: int = DEFAULT_MAX_WIDTH) -> np.ndarr
     return cv2.resize(image, (new_w, new_h), interpolation=cv2.INTER_AREA)
 
 
+def _level_illumination(l_channel: np.ndarray,
+                        strength: float = ILLUMINATION_STRENGTH) -> np.ndarray:
+    """
+    Làm đều ánh sáng trên kênh L (giảm bóng đổ/đèn lệch góc).
+
+    Ước lượng nền sáng trên một ảnh thu nhỏ (nhanh, không phụ thuộc kích thước
+    gốc), chia kênh L cho nền rồi trộn nhẹ với ảnh gốc để giấy vùng tối sáng
+    lên mà màu chữ và chi tiết không bị rửa trắng.
+    """
+    if strength <= 0 or l_channel.size == 0:
+        return l_channel
+    h, w = l_channel.shape[:2]
+    if h < 16 or w < 16:
+        return l_channel
+
+    scale = min(1.0, float(ILLUMINATION_SMALL_WIDTH) / max(h, w))
+    sw, sh = max(8, int(round(w * scale))), max(8, int(round(h * scale)))
+    small = cv2.resize(l_channel, (sw, sh), interpolation=cv2.INTER_AREA)
+    bg_small = cv2.GaussianBlur(
+        small, (0, 0), sigmaX=max(1.0, sw / 16.0), sigmaY=max(1.0, sh / 16.0)
+    )
+    background = cv2.resize(bg_small, (w, h), interpolation=cv2.INTER_LINEAR)
+    background = cv2.max(background, 1)
+    leveled = cv2.divide(l_channel, background, scale=255)
+    return cv2.addWeighted(l_channel, 1.0 - strength, leveled, strength, 0)
+
+
+def _unsharp_mask(l_channel: np.ndarray, amount: float = UNSHARP_AMOUNT,
+                  sigma: float = UNSHARP_SIGMA) -> np.ndarray:
+    """Unsharp Mask nhẹ trên kênh L để làm rõ nét chữ mờ mà không gây quầng."""
+    if amount <= 0 or sigma <= 0 or l_channel.size == 0:
+        return l_channel
+    blurred = cv2.GaussianBlur(l_channel, (0, 0), sigmaX=sigma, sigmaY=sigma)
+    return cv2.addWeighted(l_channel, 1.0 + amount, blurred, -amount, 0)
+
+
 def enhance_contrast(image: np.ndarray) -> np.ndarray:
     """
-    Tăng tương phản chữ bằng CLAHE (Contrast Limited Adaptive Histogram Equalization).
-    Phù hợp với chữ bút chì nhạt hoặc ánh sáng không đều trên trang vở.
+    Tăng khả năng đọc chữ trên trang vở bằng 3 bước thuần OpenCV:
+        1. Làm đều ánh sáng nhẹ trên kênh L (giảm bóng đổ/đèn lệch góc)
+        2. CLAHE (clipLimit=2.2) tăng tương phản cục bộ cho bút chì/bút bi nhạt
+        3. Unsharp Mask nhẹ làm sắc nét nét chữ, hạn chế nhiễu và quầng
 
-    Luồng xử lý:
-        BGR → LAB (tách kênh sáng) → CLAHE trên kênh L → ghép lại → BGR
+    Chỉ xử lý kênh sáng L trong không gian LAB nên giữ nguyên màu chữ
+    (bút bi xanh/đỏ, giấy kem) và không làm đổi kích thước ảnh.
 
     Args:
-        image: Ảnh numpy array BGR.
+        image: Ảnh numpy array BGR (hoặc grayscale 2D).
 
     Returns:
-        Ảnh BGR với chữ sắc nét hơn, nền đồng đều hơn.
+        Ảnh cùng định dạng BGR/grayscale với chữ rõ và nền đều hơn.
     """
+    if image is None or image.size == 0:
+        return image
+
+    # Ảnh xám: chỉ có kênh L, áp dụng trực tiếp chuỗi tăng cường.
+    if image.ndim == 2:
+        l_enhanced = _level_illumination(image)
+        clahe = cv2.createCLAHE(clipLimit=CLAHE_CLIP_LIMIT, tileGridSize=CLAHE_TILE_GRID)
+        l_enhanced = clahe.apply(l_enhanced)
+        return _unsharp_mask(l_enhanced)
+
     # Chuyển sang không gian màu LAB để chỉ xử lý kênh độ sáng (L)
     lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
     l_channel, a_channel, b_channel = cv2.split(lab)
 
+    l_enhanced = _level_illumination(l_channel)
     clahe = cv2.createCLAHE(clipLimit=CLAHE_CLIP_LIMIT, tileGridSize=CLAHE_TILE_GRID)
-    l_enhanced = clahe.apply(l_channel)
+    l_enhanced = clahe.apply(l_enhanced)
+    l_enhanced = _unsharp_mask(l_enhanced)
 
     lab_enhanced = cv2.merge([l_enhanced, a_channel, b_channel])
     return cv2.cvtColor(lab_enhanced, cv2.COLOR_LAB2BGR)
@@ -143,7 +201,7 @@ def optimize_for_llm(
     Thứ tự xử lý:
         1. Đo kích thước JPEG gốc chuẩn (Q=95) trước khi xử lý để so sánh công bằng
         2. Downscale về max_width (mặc định 520px — thu nhỏ cả ảnh 1280px lẫn 640px)
-        3. Tăng tương phản CLAHE
+        3. Tăng cường đọc chữ: làm đều sáng + CLAHE + Unsharp Mask nhẹ
         4. Nén JPEG ở mức jpeg_quality
         5. Ước tính token theo diện tích pixel (width × height) / 750
     """
@@ -156,7 +214,7 @@ def optimize_for_llm(
     # Bước 1: Thu nhỏ
     img = downscale(image, max_width)
 
-    # Bước 2: Tăng tương phản
+    # Bước 2: Làm đều sáng + tăng tương phản + làm sắc nét chữ
     img = enhance_contrast(img)
 
     # Bước 3: Nén JPEG
