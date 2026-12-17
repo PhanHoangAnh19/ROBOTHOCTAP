@@ -108,7 +108,7 @@ def test_tts_expands_piper_path_and_ignores_empty_lines(monkeypatch, tmp_path):
     speaker.say("Xin chào")
     speaker.close()
     lookup.assert_any_call(str(tmp_path / "piper"))
-    assert speaker._queue.get_nowait() == ("Xin chào", False)
+    assert speaker._queue.get_nowait() == ("Xin chào", False, False, 0)
     assert speaker._queue.empty()
 
 

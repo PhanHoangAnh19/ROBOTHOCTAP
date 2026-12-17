@@ -276,3 +276,17 @@ def test_moi_cau_cham_soc_la_loi_thuong_khong_chan_doan_y_khoa():
         for banned in ("uống thuốc", "uống kháng sinh", "paracetamol", "chẩn đoán", "bệnh"):
             assert banned not in low
     assert math.isfinite(CareSchedule().min_gap_seconds)
+
+
+def test_cac_cau_deu_xung_co_con_khong_xung_robot_va_hoi_han_be():
+    all_texts = GREETING_TEXTS + WATER_TEXTS + BREAK_TEXTS + GOODBYE_TEXTS
+    for text in all_texts:
+        low = text.lower()
+        assert "Robot" not in text
+        assert "cô" in low and "con" in low, text
+        assert len(text) <= 160, f"mẫu cần ngắn để cache cloud: {len(text)}"
+    for text in GREETING_TEXTS + WATER_TEXTS + BREAK_TEXTS:
+        low = text.lower()
+        assert any(q in low for q in ("hong", "nè", "chưa", "không")), text
+    for text in GREETING_TEXTS:
+        assert "hôm nay con" in text.lower() or "con yêu" in text.lower()

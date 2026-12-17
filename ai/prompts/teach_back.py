@@ -1,8 +1,8 @@
 """
-teach_back.py — Chế độ "Đổi vai: Bé làm thầy — Bắt lỗi Robot" (Protégé Effect).
+teach_back.py — Chế độ "Đổi vai: Bé làm thầy — Bắt lỗi Cô" (Protégé Effect).
 
-Robot cố tình giải sai theo MỘT LỖI KINH ĐIỂN cố định (template, không phụ
-mặc LLM), để bé phát hiện và "dạy lại" Robot. Vì sao cố định:
+Cô cố tình giải sai theo MỘT LỖI KINH ĐIỂN cố định (template, không phụ
+mặc LLM), để bé phát hiện và "dạy lại" cô. Vì sao cố định:
   - Demo trước hội đồng không phụ thuộc may rủi của LLM;
   - Lỗi luôn là lỗi sư phạm thật (quên nhớ, quên bớt khi mượn, quên cộng
     phần nhớ, lẫn l/n) và LUÔN được chốt lại quy tắc đúng.
@@ -31,7 +31,7 @@ TEACH_BACK_LABEL = "[CHE DO BE LAM THAY]"
 class Exercise:
     subject: str
     prompt: str          # đề bài
-    robot_attempt: str   # lời giải (cố tình sai) của Robot
+    robot_attempt: str   # lời giải (cố tình sai) của cô
     wrong_answer: str
     correct_answer: str
     rule: str            # quy tắc đúng — chốt cuối mỗi ván
@@ -45,58 +45,58 @@ DEFAULT_EXERCISES = (
         subject="toan_cong_co_nho",
         prompt="Bài toán: 35 + 19 bằng bao nhiêu ạ?",
         robot_attempt=(
-            "5 cộng 9 bằng 14, viết 4 nhớ 1. 3 cộng 1 bằng 4. "
-            "Vậy 35 + 19 bằng 44! Robot làm đúng rồi phải không con?"
+            "Cô tính thế này nè con: 5 cộng 9 bằng 14, viết 4 nhớ 1. "
+            "3 cộng 1 bằng 4. Vậy 35 + 19 bằng 44! Cô làm đúng rồi phải không con?"
         ),
         wrong_answer="44",
         correct_answer="54",
         rule="Khi cộng có nhớ thì mình phải nhớ 1 sang hàng chục: 3 + 1 + 1 bằng 5, nên 35 + 19 bằng 54.",
-        hint="Robot thấy hơi nghi nghi ở chỗ 'nhớ 1' đó... con kiểm tra lại giúp Robot nha!",
-        reveal="Để Robot nói thật nha: Robot quên nhớ 1 rồi! ",
+        hint="Cô thấy hơi nghi nghi ở chỗ 'nhớ 1' đó... con kiểm tra lại giúp cô nha! Con nghe rõ cô hong?",
+        reveal="Để cô nói thật nha: cô quên nhớ 1 rồi! ",
         keywords=("quen nho", "nho 1", "nho mot", "chua nho", "54"),
     ),
     Exercise(
         subject="toan_tru_co_nho",
         prompt="Bài toán: 52 - 27 bằng bao nhiêu ạ?",
         robot_attempt=(
-            "2 không trừ được 7, mượn 1 chục ở hàng chục: 12 trừ 7 bằng 5. "
-            "5 trừ 2 bằng 3. Vậy 52 - 27 bằng 35! Đúng không con?"
+            "Cô tính thế này nè con: 2 không trừ được 7, mượn 1 chục ở hàng chục: "
+            "12 trừ 7 bằng 5. 5 trừ 2 bằng 3. Vậy 52 - 27 bằng 35! Đúng không con?"
         ),
         wrong_answer="35",
         correct_answer="25",
         rule="Khi mượn 1 chục thì hàng chục phải bớt đi 1: 5 bớt 1 còn 4, 4 trừ 2 bằng 2, nên 52 - 27 bằng 25.",
-        hint="Robot mượn 1 chục của hàng chục rồi... mà có bớt lại chưa nhỉ? Con xem giúp Robot nha!",
-        reveal="Để Robot nói thật nha: Robot quên bớt 1 chục đã mượn rồi! ",
+        hint="Cô mượn 1 chục của hàng chục rồi... mà có bớt lại chưa nhỉ? Con xem giúp cô nha! Con nghe rõ cô hong?",
+        reveal="Để cô nói thật nha: cô quên bớt 1 chục đã mượn rồi! ",
         keywords=("quen bot", "chua bot", "bot 1", "muon", "25"),
     ),
     Exercise(
         subject="toan_nhan_co_nho",
         prompt="Bài toán: 24 x 3 bằng bao nhiêu ạ?",
         robot_attempt=(
-            "4 nhân 3 bằng 12, viết 2 nhớ 1. 2 nhân 3 bằng 6. "
-            "Vậy 24 x 3 bằng 62! Robot giỏi chưa con?"
+            "Cô tính thế này nè con: 4 nhân 3 bằng 12, viết 2 nhớ 1. "
+            "2 nhân 3 bằng 6. Vậy 24 x 3 bằng 62! Cô giỏi chưa con?"
         ),
         wrong_answer="62",
         correct_answer="72",
         rule="Khi nhân có nhớ, mình phải cộng phần nhớ vào hàng chục: 2 nhân 3 bằng 6, cộng 1 nhớ nữa là 7, nên 24 x 3 bằng 72.",
-        hint="Robot thấy chữ 'nhớ 1' đứng một mình kìa... con xem Robot có quên cộng nó vào không nha!",
-        reveal="Để Robot nói thật nha: Robot quên cộng 1 phần nhớ vào hàng chục rồi! ",
+        hint="Cô thấy chữ 'nhớ 1' đứng một mình kìa... con xem cô có quên cộng nó vào không nha! Con nghe kịp hong?",
+        reveal="Để cô nói thật nha: cô quên cộng 1 phần nhớ vào hàng chục rồi! ",
         keywords=("quen cong", "quen nho", "chua cong", "nho 1", "72"),
     ),
     Exercise(
         subject="tieng_viet_chinh_ta_l_n",
         prompt="Câu chính tả: 'Mẹ mua cho em một quả na chín mọng.'",
-        robot_attempt="Robot viết thế này nè: 'Mẹ mua cho em một quả la chín mọng.' Có đúng chính tả không con?",
+        robot_attempt="Cô viết thế này nè con: 'Mẹ mua cho em một quả la chín mọng.' Có đúng chính tả không con?",
         wrong_answer="qua la",
         correct_answer="qua na",
         rule="Quả na viết bằng chữ n: 'quả na'. Còn 'la' là tiếng la hét, không phải tên quả nha.",
-        hint="Robot nghe hơi lấn cấn ở chữ đầu của tên quả đó... l hay n ta? Con nghe lại giúp Robot nha!",
-        reveal="Để Robot nói thật nha: Robot viết lẫn l và n rồi! ",
+        hint="Cô nghe hơi lấn cấn ở chữ đầu của tên quả đó... l hay n ta? Con nghe lại giúp cô nha!",
+        reveal="Để cô nói thật nha: cô viết lẫn l và n rồi! ",
         keywords=("qua na", "chu n", "l voi n", "lan l", "nham l", "sai l"),
     ),
 )
 
-# Cụm phủ định "sai" (bé bảo Robot KHÔNG sai) — phải loại trước khi so từ khóa.
+# Cụm phủ định "sai" (bé bảo cô KHÔNG sai) — phải loại trước khi so từ khóa.
 _NEGATED_SAI = re.compile(r"\b(?:khong|chua|dau co|co dau)\s+sai\b")
 _GENERIC_KEYWORDS = ("sai", "nham", "chua dung", "khong dung", "thieu", "quen", "sot", "loi")
 _VOWEL_MARKS = ("\u0300", "\u0301", "\u0303", "\u0309", "\u0323")
@@ -116,7 +116,7 @@ def _normalize(text: str) -> str:
 
 
 class TeachBackGame:
-    """Trò chơi đổi vai: bé làm thầy bắt lỗi Robot. Mỗi lần chỉ 1 ván mở."""
+    """Trò chơi đổi vai: bé làm thầy bắt lỗi cô. Mỗi lần chỉ 1 ván mở."""
 
     def __init__(self, exercises=None):
         self._exercises = list(exercises) if exercises is not None else list(DEFAULT_EXERCISES)
@@ -169,7 +169,7 @@ class TeachBackGame:
             return {
                 "caught": False,
                 "mood": "thinking",
-                "reply": "Mình chưa mở ván mới nè, bắt đầu trước rồi Robot làm bài cho con bắt lỗi nha!",
+                "reply": "Mình chưa mở ván mới nè, con bấm bắt đầu trước rồi cô làm bài cho con bắt lỗi nha! Con sẵn sàng chưa nè?",
                 "done": True,
                 "reason": "no_round",
             }
@@ -182,22 +182,22 @@ class TeachBackGame:
             self._active = None
             self._caught += 1
             reply = (
-                "Ôi con giỏi quá, bắt lỗi đúng rồi! " + ex.rule + " "
-                "Lần này con là thầy của Robot đó nha!"
+                "Ôi con giỏi quá trời, bắt lỗi đúng rồi! " + ex.rule + " "
+                "Lần này con là thầy của cô đó nha! Con hiểu quy tắc này chưa nè?"
             )
             return {"caught": True, "mood": "blush", "reply": reply, "done": True, "reason": "caught"}
 
         self._attempts += 1
         if self._attempts == 1:
             reply = (
-                "Hmm, con nhìn kỹ lại giúp Robot xem có chỗ nào chưa ổn không nha. "
+                "Hmm, con nhìn kỹ lại giúp cô xem có chỗ nào chưa ổn không nha. "
                 + ex.hint
             )
             return {"caught": False, "mood": "thinking", "reply": reply, "done": False, "reason": "hint"}
 
         self._active = None
         self._revealed += 1
-        reply = ex.reveal + ex.rule + " Cảm ơn con đã kiểm tra giúp Robot nha!"
+        reply = ex.reveal + ex.rule + " Cảm ơn con đã kiểm tra giúp cô nha! Giờ mình học tiếp nhé con!"
         return {"caught": False, "mood": "thinking", "reply": reply, "done": True, "reason": "reveal"}
 
     # ---------- Thống kê (chỉ số đếm — không có lời bé) ----------

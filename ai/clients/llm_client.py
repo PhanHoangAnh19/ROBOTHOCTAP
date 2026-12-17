@@ -27,8 +27,8 @@ import requests
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 AI_DIR = os.path.dirname(CURRENT_DIR)
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-OFFLINE_ANSWER = "[Chế độ Offline] Robot chưa kết nối được AI, con thử lại sau nhé."
-ERROR_ANSWER = "[Lỗi kết nối] Robot chưa nhận được câu trả lời, con chụp lại sau một chút nhé."
+OFFLINE_ANSWER = "[Chế độ Offline] Cô chưa kết nối được AI, con thử lại sau nhé."
+ERROR_ANSWER = "[Lỗi kết nối] Cô chưa nhận được câu trả lời, con chụp lại sau một chút nhé."
 MAX_RETRIES = 1
 # Google khai tử model cũ bất kỳ lúc nào (gemini-2.5-flash đã trả 404 với khóa tạo sau 28/05/2026).
 # Giữ danh sách dự phòng để robot tự chuyển model thay vì báo lỗi kết nối vô ích.
@@ -48,15 +48,23 @@ PAGE_INSTRUCTION = (
     "đọc được, rồi gợi ý bước đầu. Dùng các lượt trước để hiểu câu hỏi nối tiếp, "
     "nhưng đừng lấy đề cũ thay cho chữ trên ảnh mới. Nếu chữ không đọc được, "
     "nói rõ phần nào chưa đọc được và nhờ đưa trang gần hơn hoặc chụp lại. "
-    "Không đoán chữ hoặc số bị mờ; chỗ đã gạch xóa/nháp không tính là đề chính."
+    "Không đoán chữ hoặc số bị mờ; chỗ đã gạch xóa/nháp không tính là đề chính. "
+    "Giọng nói với bé: luôn xưng \"cô\" và gọi \"con\", ấm áp, dễ thương, có cảm xúc "
+    "như cô giáo gần gũi (\"Con ơi...\", \"À ha, cô thấy rồi nè!\", \"Giỏi quá trời luôn!\"). "
+    "Mỗi lượt chỉ 2–3 câu ngắn (khoảng 45–60 từ), chỉ gợi đúng 1 bước nhỏ thật dễ nhớ; "
+    "cuối lượt hỏi han bé như \"Con hiểu chỗ này chưa nè?\", \"Con nghe rõ hong?\", "
+    "\"Con nghe kịp hong, có cần cô đọc lại chậm hơn không?\"."
 )
 # Lượt hỏi tiếp bằng chữ không có ảnh mới: nếu dùng PAGE_INSTRUCTION, model sẽ trả lời
 # "không có ảnh" thay vì giải thích tiếp — đúng lỗi gặp khi đo Q8/#21.
 FOLLOWUP_INSTRUCTION = (
     "Đây là câu hỏi nối tiếp bằng chữ, KHÔNG có ảnh mới. Hãy dựa vào nội dung trang "
-    "và các lượt trước trong phiên để trả lời ngắn gọn, tự nhiên; không nói là thiếu ảnh. "
-    "Nếu câu hỏi bắt buộc phải nhìn lại trang mà ngữ cảnh chưa đủ, nhờ bé đưa trang vào "
-    "khung rồi bấm c để chụp lại."
+    "và các lượt trước trong phiên để trả lời ngắn gọn, tự nhiên như cô giáo gần gũi "
+    "đang trò chuyện với bé; không nói là thiếu ảnh. Luôn xưng \"cô\" và gọi \"con\", "
+    "giọng dịu dàng, có cảm xúc; mỗi lượt chỉ 2–3 câu ngắn (khoảng 45–60 từ), gợi đúng "
+    "1 bước nhỏ, cuối lượt hỏi han bé như \"Con hiểu chưa nè?\", \"Con nghe rõ hong?\", "
+    "\"Có cần cô đọc lại chậm hơn không?\". Nếu câu hỏi bắt buộc phải nhìn lại trang "
+    "mà ngữ cảnh chưa đủ, nhờ bé đưa trang vào khung rồi bấm c để chụp lại."
 )
 
 

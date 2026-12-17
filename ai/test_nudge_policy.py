@@ -365,3 +365,23 @@ def test_nhan_tieng_viet_cho_ly_do_gioi_han_toan_cuc():
     decision = policy.decide("focus", 100.0, critical=True)
     assert policy.label(decision) == "cờ khẩn cấp"
     assert policy.label(policy.decide("drowsy", 101.0, commit=True)) == "chưa hết khoảng lặng"
+
+
+def test_loi_khen_va_xin_loi_deu_xung_co_con_khong_xung_robot():
+    from ai.feedback.nudge_policy import APOLOGY_TEXTS, PRAISE_TEXTS
+
+    for text in PRAISE_TEXTS + APOLOGY_TEXTS:
+        assert "Robot" not in text
+        assert "cô" in text.lower() and "con" in text.lower(), text
+
+    policy = make_policy()
+    policy.decide_nudge("posture", 100.0)
+    policy.on_posture_update(False, 100.5)
+    praise = policy.on_posture_update(True, 102.0)
+    assert "Robot" not in praise and "cô" in praise.lower()
+
+    policy2 = make_policy()
+    policy2.decide_nudge("posture", 100.0)
+    info = policy2.check_false_alarm_recovery("posture", 100.2)
+    assert info["false_alarm"] is True
+    assert "Robot" not in info["reply"] and "cô" in info["reply"].lower()

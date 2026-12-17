@@ -231,7 +231,7 @@ def test_followup_shares_session_and_sends_no_image():
 # ──────────────────────────────────────────────
 
 def _log_once(fake, tutor):
-    publisher = BackendEventPublisher(llm_log_url="http://test/llm-log", robot_token="test-device", auto_claim=False)
+    publisher = BackendEventPublisher(llm_log_url="http://test/llm-log")
     requests.post = fake
     return publisher.send_llm_log("DAY_HOC", "Cau hoi", {"status": "ok", "answer": "Tra loi"}, 1234,
                                   session_id=tutor.session_id)
@@ -270,7 +270,7 @@ def test_422_retries_without_session_id():
 def test_send_llm_log_tolerates_none_and_missing_fields():
     os.environ.pop("ROBOT_SESSION_LOG", None)
     fake = FakePost(FakeResponse(200, {"status": "ok"}))
-    publisher = BackendEventPublisher(llm_log_url="http://test/llm-log", robot_token="test-device", auto_claim=False)
+    publisher = BackendEventPublisher(llm_log_url="http://test/llm-log")
     requests.post = fake
     assert publisher.send_llm_log("DAY_HOC", None, {
         "status": "error", "answer": None,
@@ -483,7 +483,7 @@ def test_format_latency_handles_none_and_invalid():
 def test_escalation_payload_contains_no_child_text():
     fake = FakePost(FakeResponse(200, {"status": "ok"}))
     requests.post = fake
-    publisher = BackendEventPublisher(backend_url="http://test/sensor-event", robot_token="test-device", auto_claim=False)
+    publisher = BackendEventPublisher(backend_url="http://test/sensor-event")
     sensitive = "Con bi ban danh o lop"
     assert check_escalation(sensitive)["needs_escalation"] is True
     assert publisher.send_escalation() is True

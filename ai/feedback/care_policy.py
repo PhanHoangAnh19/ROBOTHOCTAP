@@ -1,7 +1,7 @@
 """
 care_policy.py — Lời nhắc chăm sóc sức khỏe kiểu "người nhà" (Voice-First, màn 10cm).
 
-Robot chăm sóc bé theo nhịp học – nghỉ bằng giọng nói, không cần đọc chữ nhỏ:
+Cô chăm sóc bé theo nhịp học – nghỉ bằng giọng nói, không cần đọc chữ nhỏ:
     - greeting (1 lần đầu phiên): chào bé ấm áp như người nhà.
     - break (mặc định mỗi 25 phút, env AI_CARE_BREAK_MINUTES): một CÂU GỘP
       đủ "uống nước + vươn vai + nhìn ra xa 20 giây" (20-20-20) → nghỉ 3 phút.
@@ -14,7 +14,7 @@ Nguyên tắc:
     - Thuần Python: nơi gọi truyền `now` (time.monotonic()); không I/O, không
       đọc giờ hệ thống, không lưu lời bé, không chẩn đoán/không thuốc.
     - Khoảng cách tối thiểu giữa hai lời chăm sóc (mặc định 600s = 10 phút)
-      để robot không càm ràm; sự kiện trùng lịch được GỘP thành 1 câu.
+      để cô không càm ràm; sự kiện trùng lịch được GỘP thành 1 câu.
     - Tôn trọng `busy=True` (đang chụp vở / chờ AI / chơi Bé làm thầy) và
       `snoozed=True` (nút z Giờ yên lặng): không phát gì; nếu bị trễ thì khi
       rảnh trả 1 câu gộp duy nhất (không xả backlog nhiều câu).
@@ -44,33 +44,35 @@ DEFAULT_BREAK_MINUTES = 25.0
 DEFAULT_MIN_GAP_SECONDS = 600.0   # 10 phút giữa 2 lời chăm sóc
 
 GREETING_TEXTS = (
-    "Chào bạn nhỏ đã ngồi vào bàn học! Hôm nay con thấy thế nào? "
-    "Uống một ngụm nước rồi mình bắt đầu học thật vui nha!",
-    "Robot chào con yêu! Hôm nay con có chuyện gì vui kể Robot nghe với nào. "
-    "Uống ngụm nước cho tỉnh táo rồi mình cùng học nhé!",
+    "Con yêu ơi, cô chào con nhé! Hôm nay con thấy thế nào? Uống một ngụm nước "
+    "rồi cô con mình cùng học thật vui nha! Con nghe rõ cô hong?",
+    "Cô chào con yêu! Hôm nay con có chuyện gì vui kể cô nghe với nào. "
+    "Uống ngụm nước cho tỉnh táo rồi mình bắt đầu học nhé! Con sẵn sàng chưa nè?",
 )
 
 # Câu nhắc nước độc lập (chỉ nói về uống nước, ngắn gọn).
 WATER_TEXTS = (
-    "Con ơi, uống một ngụm nước cho tỉnh táo rồi học tiếp nha!",
-    "Bình nước của con đâu rồi? Nhấp một ngụm nước mát cho khỏe nha con!",
-    "Nghỉ tay một xíu, uống nước rồi mình học tiếp nhé con!",
+    "Con ơi, uống một ngụm nước cho tỉnh táo rồi học tiếp nha! Con nghe rõ cô hong?",
+    "Bình nước của con đâu rồi? Nhấp một ngụm nước mát cho khỏe nha con yêu! "
+    "Uống xong mình học tiếp nhé! Con nghe rõ cô hong?",
+    "Nghỉ tay một xíu, uống nước rồi mình học tiếp nhé con! Con có cần cô nhắc lại không nè?",
 )
 
 # Câu nghỉ 3 phút — LUÔN gộp đủ: uống nước + vươn vai + nhìn xa 20 giây (20-20-20).
 BREAK_TEXTS = (
-    "Con học chăm quá rồi! Mình nghỉ ba phút sạc pin nha: uống một ngụm nước, "
-    "vươn vai thật cao và nhìn ra xa hai mươi giây cho mắt khỏe nhé!",
-    "Đến giờ nghỉ ba phút rồi con ơi! Uống nước, đứng lên vươn vai vài cái, "
-    "rồi nhìn ra xa hai mươi giây cho mắt nghỉ ngơi nha!",
-    "Sạc pin ba phút nào! Con uống ngụm nước, vươn vai cho giãn cột sống "
-    "và tập nhìn ra xa hai mươi giây thật khỏe mắt nhé!",
+    "Con học chăm quá trời! Cô nhắc nghỉ ba phút thôi: uống một ngụm nước, "
+    "vươn vai thật cao và nhìn ra xa hai mươi giây cho mắt khỏe nhé con! Con nhớ chưa nè?",
+    "Đến giờ nghỉ ba phút rồi con ơi! Uống nước, vươn vai vài cái rồi nhìn ra xa "
+    "hai mươi giây cho mắt nghỉ ngơi nha! Con nghe rõ cô hong?",
+    "Sạc pin ba phút nào con yêu! Uống ngụm nước, vươn vai cho giãn cột sống và "
+    "tập nhìn ra xa hai mươi giây thật khỏe mắt nhé! Cô đợi con nha! Con làm được hong?",
 )
 
 GOODBYE_TEXTS = (
-    "Tạm biệt con! Tối nay con ăn cơm no, đánh răng sạch rồi đi ngủ thật sớm "
-    "để mai khỏe mạnh học vui nha!",
-    "Hôm nay con học giỏi lắm! Tạm biệt con yêu, nhớ uống đủ nước và ngủ đủ giấc nha!",
+    "Tạm biệt con yêu! Tối nay con ăn cơm no, đánh răng sạch rồi đi ngủ thật sớm "
+    "để mai khỏe mạnh học vui nha! Cô chào con!",
+    "Hôm nay con học giỏi lắm! Tạm biệt con yêu, nhớ uống đủ nước và ngủ đủ giấc nha! "
+    "Mai cô con mình học tiếp nhé!",
 )
 
 

@@ -50,7 +50,7 @@ try:
     from ai.detectors.page_stability import PageStabilityDetector
     from ai.detectors.privacy_gate import PrivacyGateDetector
     from ai.detectors.capture_retry import CaptureRetry
-    from ai.audio.tts_speaker import VietnameseSpeaker, speech_text
+    from ai.audio.tts_speaker import VietnameseSpeaker, is_repeat_request, speech_text
     from ai.ui.companion_face import RobotFaceRenderer, render_privacy_xray
     from ai.prompts.teach_back import TeachBackGame
     from ai.prompts.brain_break import BrainBreakGame
@@ -74,7 +74,7 @@ except ImportError:
     from detectors.page_stability import PageStabilityDetector
     from detectors.privacy_gate import PrivacyGateDetector
     from detectors.capture_retry import CaptureRetry
-    from audio.tts_speaker import VietnameseSpeaker, speech_text
+    from audio.tts_speaker import VietnameseSpeaker, is_repeat_request, speech_text
     from ui.companion_face import RobotFaceRenderer, render_privacy_xray
     from prompts.teach_back import TeachBackGame
     from prompts.brain_break import BrainBreakGame
@@ -93,7 +93,7 @@ except ImportError:
     from utils.pairing_screen import draw_pairing_overlay
 
 PAGE_MODE = "DAY_HOC"  # Chế độ gợi mở Socratic cho bài trên trang vở
-DEFAULT_PAGE_QUESTION = "Con đang làm bài trên trang vở này, Robot gợi ý giúp con từng bước nhé."
+DEFAULT_PAGE_QUESTION = "Con đang làm bài trên trang vở này, cô gợi ý giúp con từng bước nhé."
 
 
 # ──────────────────────────────────────────────
@@ -303,7 +303,7 @@ def _process_attention(frame, h, w, detector, publisher,
 
     if not has_face and eye_filter.should_warn_no_face(
             now, threshold=no_face_seconds, cooldown=drowsy_tracker.cooldown):
-        message = "Robot chưa thấy mặt, con nhìn về phía camera một chút nhé."
+        message = "Cô chưa thấy mặt con nè. Con nhìn về phía camera một xíu nha."
         announce(320, "CANH BAO: KHONG THAY MAT!", message, reminder="no_face")
 
 
@@ -425,7 +425,7 @@ def _ask_llm_in_background(tutor, publisher, image_jpeg: bytes, est_tokens: int,
     # Q8: độ trễ tính từ lúc bấm chụp tới lúc có phản hồi (gồm cổng + tối ưu + LLM)
     total_ms = round((time.perf_counter() - t_capture) * 1000)
     if speaker is not None and res["status"] == "ok" and res.get("committed") is not False:
-        speaker.say(speech_text(res["answer"]))
+        speaker.say(speech_text(res["answer"]), allow_cloud=True)
     llm_state.update(busy=False, status=res["status"], latency_ms=total_ms)
     _report_llm_turn(publisher, tutor, question, res, total_ms)
 
@@ -435,7 +435,7 @@ def _ask_followup_in_background(tutor, publisher, question: str, t_start: float,
     res = tutor.ask_followup(question)
     total_ms = round((time.perf_counter() - t_start) * 1000)
     if speaker is not None and res["status"] == "ok" and res.get("committed") is not False:
-        speaker.say(speech_text(res["answer"]))
+        speaker.say(speech_text(res["answer"]), allow_cloud=True)
     llm_state.update(busy=False, status=res["status"], latency_ms=total_ms)
     _report_llm_turn(publisher, tutor, question, res, total_ms)
 
@@ -447,7 +447,7 @@ def _start_followup(question: str, tutor, publisher, speaker, llm_state: dict) -
     """
     if check_escalation(question)["needs_escalation"]:
         # Không in nguyên văn câu của bé và không gửi đi đâu — chỉ báo hiệu cần người lớn (#18).
-        message = "Robot đang nghe con. Con có thể nói chuyện với bố mẹ hoặc thầy cô để được giúp nhé."
+        message = "Cô đang nghe con. Con có thể kể với ba mẹ hoặc thầy cô mà con tin để được giúp nha."
         print("\n💬 Câu bé vừa nói cần người lớn hỗ trợ (nội dung được ẩn để bảo vệ riêng tư).")
         print(message)
         speaker.say(message)
@@ -613,6 +613,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             print("   - [Q10] Chế độ mặc định 0 byte ảnh ghi ra đĩa (thêm --save-samples nếu cần lưu mẫu)")
     print("   - Phím 'f': Mở/tắt mặt robot.")
     print("   - Phím 'l': Nghe thư ba mẹ trên loa.")
+    print("   - Phím 'p': Nghe cô đọc lại câu vừa phát.")
     print("   - Phím 'r': Bắt đầu nghỉ 3 phút.")
     if enable_gate:
         print("   - Phím 'x': Mở/tắt bảng Cổng riêng tư của lần chụp gần nhất.")
@@ -662,7 +663,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
         if event["kind"] == "break":
             break_until = now + 180.0
         if enable_tts:
-            speaker.say(event["text"])
+            speaker.say(event["text"], allow_cloud=True)
     next_letter_check = 0.0
     letter_visible_until = 0.0
     teach_mood = ""
@@ -792,6 +793,10 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
         key = cv2.waitKey(1) & 0xFF
         if key == ord('q'):
             break
+        elif key == ord('p'):
+            if capture is None and not llm_state["busy"] and not care_chat:
+                if not speaker.repeat_last():
+                    print("Cô chưa có câu nào để đọc lại.")
         elif key == ord('r'):
             if not care_busy and not quiet_remaining:
                 now = monotonic()
@@ -800,7 +805,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
         elif key == ord('l'):
             if capture is None and not llm_state["busy"] and speaker.is_idle() and not care_chat and not brain_break.round_open:
                 letter = letter_box.peek()
-                if letter and enable_tts and speaker.say(f"Ba mẹ gửi thư cho con. {letter}"):
+                if letter and enable_tts and speaker.say(f"Cô có lời nhắn của ba mẹ gửi cho con nè. {letter}"):
                     letter_box.ack()
                     letter_visible_until = monotonic() + 6.0
                 elif letter:
@@ -823,13 +828,13 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             if brain_break.round_open:
                 quiz = brain_break.give_up()
                 print(quiz["reply"])
-                speaker.say(quiz["reply"])
+                speaker.say(quiz["reply"], allow_cloud=True)
             elif (capture is None and not llm_state["busy"] and not teach_back.round_open
                   and followup_queue.empty() and not quiet_remaining):
                 quiz = brain_break.start_round()
                 break_until = max(break_until, monotonic() + 180.0)
                 print(f"{quiz['text']} Gõ câu trả lời rồi nhấn Enter.")
-                speaker.say(quiz["text"])
+                speaker.say(quiz["text"], allow_cloud=True)
         elif has_terminal_input and key == ord('t'):
             if care_chat:
                 care_chat = False
@@ -839,7 +844,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                 brain_break.end_round()
                 care_chat = True
                 care_chat_turns = 0
-                greeting = "Robot đang nghe con. Con muốn kể điều gì?"
+                greeting = "Cô nghe nè. Con muốn kể cô nghe chuyện gì?"
                 print(greeting)
                 speaker.say(greeting)
         elif has_terminal_input and key == ord('g') and not care_chat and not brain_break.round_open:
@@ -851,7 +856,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                 activity = teach_back.start_round()
                 teach_mood, teach_mood_until = "thinking", monotonic() + 5
                 print(f"\n{activity['text']} Gõ câu trả lời rồi nhấn Enter.")
-                speaker.say(activity["text"])
+                speaker.say(activity["text"], allow_cloud=True)
         elif key == ord('z'):
             speaker.toggle_quiet_mode()
         elif enable_gate and key == ord('m'):
@@ -886,19 +891,20 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             else:
                 was_busy = llm_state["busy"]
                 sid = tutor.start_new_session(reason="manual")
+                speaker.clear_repeat()
                 last_page_signature = None
                 print(f"[SESSION] {sid} · 0 lượt (phiên mới — đã xoá ngữ cảnh bài cũ)")
                 if was_busy:
                     print("   ⏳ Lượt AI đang chờ sẽ trả lời xong nhưng KHÔNG được ghi vào phiên mới.")
-                speaker.say("Mình sang bài mới nhé con.")
+                speaker.say("Mình sang bài mới nha con.")
         elif enable_gate and key == ord('c') and not care_chat:
             brain_break.end_round()
             teach_back.end_round()
             teach_mood_until = 0.0
             if capture is not None or llm_state["busy"]:
-                print("Robot đang xử lý yêu cầu trước, con đợi một chút nhé.")
+                print("Cô đang xem bài trước. Con đợi cô một xíu nha.")
             elif check_escalation(page_question)["needs_escalation"]:
-                message = "Robot đang nghe con. Con có thể nói chuyện với bố mẹ hoặc thầy cô để được giúp nhé."
+                message = "Cô đang nghe con. Con có thể kể với ba mẹ hoặc thầy cô mà con tin để được giúp nha."
                 print(message)
                 speaker.say(message)
                 llm_state.update(busy=True, status="")
@@ -943,11 +949,14 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                 teach_back.end_round()
                 teach_mood_until = 0.0
                 _start_followup(question, tutor, publisher, speaker, llm_state)
+            elif not care_chat and reply_mode != "care" and is_repeat_request(question):
+                if not speaker.repeat_last():
+                    print("Cô chưa có câu nào để đọc lại.")
             elif reply_mode == "care" or care_chat:
                 response = (
-                    "Cảm ơn con đã kể. Con muốn nghỉ một lát hay kể thêm cho Robot nghe?"
+                    "Cảm ơn con đã kể. Con muốn nghỉ một lát hay kể thêm cho cô nghe hong?"
                     if care_chat_turns == 0 else
-                    "Robot nghe con. Nếu con muốn được giúp, mình có thể kể với ba mẹ "
+                    "Cô nghe con. Nếu con muốn được giúp, mình có thể kể với ba mẹ "
                     "hoặc thầy cô mà con tin nhé."
                 )
                 if care_chat:
@@ -959,12 +968,12 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                     quiz = brain_break.handle_reply(question)
                     care_mood, care_mood_until = quiz["mood"], monotonic() + 5.0
                     print(quiz["reply"])
-                    speaker.say(quiz["reply"])
+                    speaker.say(quiz["reply"], allow_cloud=True)
             elif teach_back.round_open:
                 feedback = teach_back.handle_reply(question)
                 teach_mood, teach_mood_until = feedback["mood"], monotonic() + 5
                 print(f"[Bé làm thầy] {feedback['reply']}")
-                speaker.say(feedback["reply"])
+                speaker.say(feedback["reply"], allow_cloud=True)
             else:
                 teach_back.end_round()
                 teach_mood_until = 0.0
@@ -1008,6 +1017,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                 current_signature = page_signature(result["sanitized_image"])
                 if pages_differ(last_page_signature, current_signature):
                     sid = tutor.start_new_session(reason="page")
+                    speaker.clear_repeat()
                     print(f"[SESSION] {sid} · 0 lượt (đổi trang vở)")
                 last_page_signature = current_signature
             optimized = optimize_for_llm(result["sanitized_image"], max_width=1280, jpeg_quality=92)
@@ -1023,7 +1033,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                 "status_code": "PAGE_NOT_FOUND",
                 "reason": "Không có khung trang vở phù hợp để chụp.",
             }
-            message = "Chưa đọc được trang vở. Con đặt vở ngay ngắn rồi thử lại nhé."
+            message = "Cô nhìn chưa rõ chữ. Con giữ vở yên rồi cho cô xem lại nha."
             announce(355, f"CHUP TRANG: {blocked['status_code']}", message)
             speaker.say(message)
             threading.Thread(target=publisher.send_privacy_block,

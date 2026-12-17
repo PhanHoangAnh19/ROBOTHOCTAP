@@ -1,7 +1,7 @@
 """
-brain_break.py — Đố vui 3 phút giải lao kiểu "mẹ kể con nghe" (Voice-First, màn 10cm).
+brain_break.py — Đố vui 3 phút giải lao kiểu "cô kể con nghe" (Voice-First, màn 10cm).
 
-Robot đọc câu đố bằng giọng nói (HUD chỉ cần Mặt Robot mood "break" — lá xanh
+Cô đọc câu đố bằng giọng nói (HUD chỉ cần Mặt Robot mood "break" — lá xanh
 giải lao), bé trả lời bằng lời/miệng qua terminal. Không cần đọc chữ trên màn
 hình nhỏ, không dùng ảnh, không gọi mạng.
 
@@ -33,7 +33,7 @@ MAX_ATTEMPTS = 2
 @dataclass(frozen=True)
 class Riddle:
     subject: str
-    question: str        # câu đố Robot đọc lên
+    question: str        # câu đố cô đọc lên
     answer: str          # đáp án hiển thị (chỉ lộ khi đúng / hết lượt / give_up)
     accept: tuple        # từ khoá chấp nhận (đã/không dấu đều được)
     hint: str            # gợi ý lượt 1 (không lộ đáp án)
@@ -246,7 +246,7 @@ class BrainBreakGame:
             "label": BRAIN_BREAK_LABEL,
             "subject": riddle.subject,
             "question": riddle.question,
-            "text": f"{BRAIN_BREAK_LABEL} Giải lao chút nào! Đố con: {riddle.question}",
+            "text": f"{BRAIN_BREAK_LABEL} Giải lao chút nào con ơi! Cô đố con nè: {riddle.question}",
             "mood": "break",
         }
 
@@ -263,7 +263,7 @@ class BrainBreakGame:
             return {
                 "correct": False,
                 "mood": "break",
-                "reply": "Mình chưa mở câu đố nè, Robot đố trước rồi con cùng đoán nha!",
+                "reply": "Mình chưa mở câu đố nào hết nè, con bấm mở câu mới trước rồi cô đố con nha! Con sẵn sàng chưa nè?",
                 "done": True,
                 "reason": "no_round",
             }
@@ -274,14 +274,15 @@ class BrainBreakGame:
             self._active = None
             self._correct += 1
             reply = (
-                f"Ôi đoán trúng rồi! Đáp án là {riddle.answer}. {riddle.explain} "
-                "Giờ mình quay lại học tiếp thật vui nha!"
+                f"Ôi con đoán trúng rồi, giỏi quá trời luôn! Đáp án là {riddle.answer} đó con. "
+                f"{riddle.explain} Giờ mình quay lại học tiếp thật vui nha! Con nghe rõ cô hong?"
             )
             return {"correct": True, "mood": "praise", "reply": reply, "done": True, "reason": "correct"}
 
         self._attempts += 1
         if self._attempts < MAX_ATTEMPTS:
-            reply = "Chưa trúng rồi con, nghĩ thêm chút nữa nha. Gợi ý cho con: " + riddle.hint
+            reply = ("Chưa trúng rồi con, nghĩ thêm chút nữa nha, cô tin con làm được! "
+                     "Gợi ý cho con nè: " + riddle.hint + " Con nghe rõ cô hong?")
             return {"correct": False, "mood": "thinking", "reply": reply, "done": False, "reason": "hint"}
 
         return self._reveal("reveal")
@@ -292,7 +293,7 @@ class BrainBreakGame:
             return {
                 "correct": False,
                 "mood": "break",
-                "reply": "Không có câu đố nào đang mở hết, mình chơi câu mới nha!",
+                "reply": "Không có câu đố nào đang mở hết á, con bấm mở câu mới rồi cô đố con nha!",
                 "done": True,
                 "reason": "no_round",
             }
@@ -303,8 +304,8 @@ class BrainBreakGame:
         self._active = None
         self._revealed += 1
         reply = (
-            f"Để Robot bật mí nha: đáp án là {riddle.answer}! {riddle.explain} "
-            "Không sao đâu, lần sau con sẽ đoán trúng! Giờ mình quay lại học tiếp nha!"
+            f"Để cô bật mí nha con: đáp án là {riddle.answer} đó! {riddle.explain} "
+            "Không sao đâu con, lần sau mình đoán trúng liền à! Giờ mình quay lại học tiếp nha!"
         )
         return {
             "correct": False,

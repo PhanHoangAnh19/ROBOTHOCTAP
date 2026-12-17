@@ -65,7 +65,7 @@ _MOOD_BADGES = {
     "letter": "THU BA ME GUI CON!",
     "water": "UONG NGUM NUOC NHA!",
     "break": "NGHI MAT & VUON VAI!",
-    "care": "ROBOT DANG NGHE CON",
+    "care": "CO DANG NGHE CON NE",
 }
 
 

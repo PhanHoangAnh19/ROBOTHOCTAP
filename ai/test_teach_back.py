@@ -164,3 +164,31 @@ def test_ket_thuc_van_thu_cong():
     game.end_round()
     assert game.round_open is False
     assert game.handle_reply("sai rồi")["reason"] == "no_round"
+
+
+def test_moi_loi_thoai_deu_xung_co_con_khong_xung_robot():
+    """Sếp yêu cầu xưng 'cô – con' dễ thương, không xưng 'Robot' trong lời thoại."""
+    for ex in DEFAULT_EXERCISES:
+        for text in (ex.prompt, ex.robot_attempt, ex.hint, ex.reveal, ex.rule):
+            assert "Robot" not in text, text
+        assert "cô" in ex.robot_attempt.lower()
+        assert "con" in ex.robot_attempt.lower()
+
+    game = TeachBackGame()
+    info = game.start_round(0)
+    assert "Robot" not in info["text"] and "cô" in info["text"].lower()
+    hint = game.handle_reply("con không biết")
+    assert "Robot" not in hint["reply"] and "cô" in hint["reply"].lower()
+    caught = game.handle_reply("Sai rồi cô ơi, phải nhớ 1 chứ!")
+    assert caught["caught"] is True
+    assert "Robot" not in caught["reply"]
+    assert "cô" in caught["reply"].lower()
+    assert "chưa nè" in caught["reply"] or "hong" in caught["reply"].lower()
+
+    game2 = TeachBackGame()
+    assert "Robot" not in game2.handle_reply("con chưa biết")["reply"]
+    game2.start_round(1)
+    game2.handle_reply("con chịu thua rồi")
+    reveal = game2.handle_reply("con chịu thua luôn á")
+    assert reveal["reason"] == "reveal"
+    assert "Robot" not in reveal["reply"] and "cô" in reveal["reply"].lower()

@@ -254,3 +254,28 @@ def test_cau_đo_tuy_chinh_hoat_dong():
     res = game.handle_reply("2")
     assert res["correct"] is True
     assert "hai" in res["reply"]
+
+
+def test_moi_loi_thoai_deu_xung_co_con_khong_xung_robot_va_hoi_han():
+    """Sếp yêu cầu xưng 'cô – con' dễ thương, không xưng 'Robot' trong lời thoại."""
+    game = BrainBreakGame()
+    info = game.start_round(0)
+    assert "Robot" not in info["text"] and "cô" in info["text"].lower()
+    assert "con" in info["text"].lower()
+
+    hint = game.handle_reply("con không biết")
+    assert "Robot" not in hint["reply"] and "cô" in hint["reply"].lower()
+    assert hint["reply"].rstrip().endswith("?")  # hỏi han bé nghe rõ không
+
+    reveal = game.handle_reply("sai nữa nè")
+    assert reveal["reason"] == "reveal"
+    assert "Robot" not in reveal["reply"] and "cô" in reveal["reply"].lower()
+
+    game2 = BrainBreakGame()
+    assert "Robot" not in game2.handle_reply("con mèo")["reply"]
+    assert "Robot" not in game2.give_up()["reply"]
+    game2.start_round(0)
+    right = game2.handle_reply("con gà trống")
+    assert right["correct"] is True
+    assert "Robot" not in right["reply"] and "cô" in right["reply"].lower()
+    assert "con" in right["reply"].lower()

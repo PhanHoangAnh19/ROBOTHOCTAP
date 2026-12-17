@@ -52,15 +52,15 @@ REASON_LABELS = {
 }
 
 PRAISE_TEXTS = (
-    "Con tự ngồi thẳng lại rồi, giỏi quá nè!",
-    "Ui, lưng thẳng tắp luôn, Robot nể con đó nha!",
-    "Con tự chỉnh tư thế mà không cần nhắc, đỉnh thật!",
+    "Con tự ngồi thẳng lại rồi, giỏi quá trời luôn, cô khen con nha!",
+    "Ui, lưng thẳng tắp luôn, cô nể con đó nha!",
+    "Con tự chỉnh tư thế mà không cần cô nhắc, đỉnh thật!",
 )
 
 APOLOGY_TEXTS = (
-    "Robot nhìn lộn rồi, xin lỗi con nha!",
-    "Ối, Robot báo nhầm mất rồi, con ngồi vẫn ngoan mà!",
-    "Robot vội quá nên nhìn chưa kỹ, cho Robot xin lỗi nha!",
+    "Cô nhìn lộn rồi, xin lỗi con nha!",
+    "Ối, cô báo nhầm mất rồi, con ngồi vẫn ngoan mà!",
+    "Cô vội quá nên nhìn chưa kỹ, cô xin lỗi con nha!",
 )
 
 # Ngưỡng "phản hồi quá nhanh" theo từng loại cảnh báo (giây).

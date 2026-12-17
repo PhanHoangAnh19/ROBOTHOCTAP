@@ -1,4 +1,4 @@
-"""Test nội dung prompt gia sư "người nhà" + guard cứng trẻ em (ai/prompts/llm_socratic.py)."""
+"""Test nội dung prompt cô gia sư "cô – con" dễ thương, ngắn gọn + guard cứng trẻ em (ai/prompts/llm_socratic.py)."""
 
 from ai.prompts.llm_socratic import SOCRATIC_SYSTEM_PROMPT
 
@@ -9,9 +9,43 @@ def test_prompt_ton_tai_va_gon_nhe():
     assert len(p) >= 800
     assert len(p) <= 4000
     assert "TODO" not in p and "{" not in p
-    # Vẫn giữ xưng hô và vai trò gia sư
-    assert "Robot" in p and "con" in p and "bạn nhỏ" in p
+    # Xưng hô "cô – con", không tự xưng "Robot"
+    assert "cô" in p.lower() and "con" in p
+    assert '"cô"' in p and '"con"' in p
+    assert "Robot" not in p
     assert "gia sư" in p
+
+
+def test_prompt_la_co_giao_de_thuong_co_cam_xuc():
+    p = SOCRATIC_SYSTEM_PROMPT
+    assert "Cô gia sư AI" in p
+    assert "dịu dàng" in p and "dễ thương" in p
+    assert "ấm áp" in p and "lắng nghe" in p
+    assert "có cảm xúc" in p and "nhấn nhá" in p
+    assert "Con ơi..." in p
+    assert "À ha, cô thấy rồi nè!" in p
+    assert "Giỏi quá trời luôn!" in p
+    assert "khen ngợi và động viên" in p
+    assert "không cứng nhắc" in p
+
+
+def test_prompt_ep_ngan_2_3_cau_1_buoc_nho_de_nho():
+    p = SOCRATIC_SYSTEM_PROMPT
+    assert "NGẮN GỌN DỄ NHỚ" in p
+    assert "2–3 câu ngắn" in p
+    assert "45–60 từ" in p
+    assert "MỘT bước nhỏ" in p
+    assert "không giảng đoạn dài" in p
+
+
+def test_prompt_hay_hoi_han_be_cuoi_luot():
+    p = SOCRATIC_SYSTEM_PROMPT
+    assert "HỎI HAN GẦN GŨI" in p
+    assert "Con hiểu chỗ này chưa nè?" in p
+    assert "Con nghe rõ hong?" in p
+    assert "Con nghe kịp hong" in p
+    assert "có cần cô đọc lại chậm hơn không?" in p.lower()
+    assert "nhắc lại chậm rãi" in p
 
 
 def test_giu_nguyen_phuong_phap_socratic_va_do_tin_cay():
@@ -25,10 +59,10 @@ def test_giu_nguyen_phuong_phap_socratic_va_do_tin_cay():
 
 def test_chat_am_ap_ban_dong_hanh_va_mo_dau_hoi_tham():
     p = SOCRATIC_SYSTEM_PROMPT
-    assert "ấm áp" in p and "lắng nghe" in p
+    assert "ấm áp" in p
     assert "hỏi thăm bé hôm nay thế nào" in p
     assert "vui/buồn muốn kể" in p
-    assert "khen ngợi và động viên" in p
+    assert "Mở đầu ấm áp" in p
 
 
 def test_guard_khong_dong_vai_me_ruot_khong_hua_giu_bi_mat():
