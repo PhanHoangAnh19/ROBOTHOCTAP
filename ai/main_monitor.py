@@ -66,6 +66,7 @@ try:
     from ai.utils.page_signature import page_signature, pages_differ
     from ai.utils.session_gate import can_accept_followup, format_latency
     from ai.utils.runtime_settings import env_threshold
+    from ai.utils.pairing_screen import draw_pairing_overlay
 except ImportError:
     from detectors.posture_math import calculate_shoulder_tilt, calculate_neck_tilt, calculate_head_desk_proxy
     from detectors.face_attention import calculate_ear_single_eye, estimate_head_pose_yaw_pitch
@@ -89,6 +90,7 @@ except ImportError:
     from utils.page_signature import page_signature, pages_differ
     from utils.session_gate import can_accept_followup, format_latency
     from utils.runtime_settings import env_threshold
+    from utils.pairing_screen import draw_pairing_overlay
 
 PAGE_MODE = "DAY_HOC"  # Chế độ gợi mở Socratic cho bài trên trang vở
 DEFAULT_PAGE_QUESTION = "Con đang làm bài trên trang vở này, Robot gợi ý giúp con từng bước nhé."
@@ -473,6 +475,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
 
     # Đọc ngưỡng cảnh báo từ API /api/v1/settings của BE (fallback an toàn: 10s, 120s, 3s)
     publisher = BackendEventPublisher()
+    publisher.start_heartbeat()
     cfg = publisher.fetch_settings(default_bad_threshold=10.0, default_cooldown=120.0, default_debounce=3.0)
     bad_thresh = cfg["posture_bad_threshold_seconds"]
     cooldown_sec = cfg["reminder_cooldown_seconds"]
@@ -748,6 +751,11 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                 visual_nudge=visual_nudge,
             ))
             next_face_frame = visual_now + 1.0 / 6.0
+        # Robot chưa ghép với bé nào -> hiện mã QR ghép trên màn hình (tự biến mất khi đã nhận token)
+        pairing = getattr(publisher, "pairing_screen", None)
+        if isinstance(pairing, dict):
+            draw_pairing_overlay(frame, pairing)
+
         cv2.imshow("Robot Hoc Tap - Monitor", frame)
         key = cv2.waitKey(1) & 0xFF
         if key == ord('q'):

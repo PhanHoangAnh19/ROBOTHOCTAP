@@ -76,13 +76,17 @@ def _request(url, data, headers):
             time.sleep(min(0.25 * (2 ** attempt), 2))
 
 
-def openai_completion(base_url, api_key, model, system_prompt, question):
+def openai_completion(base_url, api_key, model, system_prompt, question, history=None):
+    messages = [{"role": "system", "content": system_prompt}]
+    for turn in history or []:
+        messages.extend([
+            {"role": "user", "content": turn["question"]},
+            {"role": "assistant", "content": turn["answer"]},
+        ])
+    messages.append({"role": "user", "content": question})
     result = _request(
         base_url.rstrip("/") + "/chat/completions",
-        {"model": model, "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": question},
-        ]}, {"Authorization": f"Bearer {api_key}"},
+        {"model": model, "messages": messages}, {"Authorization": f"Bearer {api_key}"},
     )
     try:
         text = result["choices"][0]["message"]["content"].strip()
@@ -103,17 +107,24 @@ def gemini_text(body):
     return text.strip()
 
 
-def gemini_completion(system_prompt, question):
+def gemini_completion(system_prompt, question, history=None):
     settings = get_settings()
     api_key = settings.gemini_api_key.get_secret_value()
     if not api_key:
         raise LLMNotConfigured("Chưa cấu hình Gemini")
+    contents = []
+    for turn in history or []:
+        contents.extend([
+            {"role": "user", "parts": [{"text": turn["question"]}]},
+            {"role": "model", "parts": [{"text": turn["answer"]}]},
+        ])
+    contents.append({"role": "user", "parts": [{"text": question}]})
     result = _request(
         f"https://generativelanguage.googleapis.com/v1beta/models/{settings.gemini_model}:generateContent",
         # Prompt hệ thống đi riêng qua systemInstruction: nếu ghép chung một chuỗi với câu hỏi,
         # prompt dài (có ví dụ mẫu) khiến model tưởng câu hỏi là một phần ví dụ và bỏ qua nó.
         {"systemInstruction": {"parts": [{"text": system_prompt}]},
-         "contents": [{"role": "user", "parts": [{"text": question}]}]},
+         "contents": contents},
         {"x-goog-api-key": api_key},
     )
     try:

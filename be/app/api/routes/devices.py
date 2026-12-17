@@ -1,12 +1,36 @@
 # Tầng route: CRUD thiết bị và quản lý token robot dành cho admin.
-from fastapi import APIRouter, Depends
+from typing import Annotated
 
-from app.api.dependencies import Connection, Page, get_current_admin
+from fastapi import APIRouter, Depends, Header
+
+from app.api.dependencies import Connection, Page, get_current_device, require_roles
 from app.common.response import response
-from app.schemas.devices import DevicePayload, DeviceResponse, DeviceTokenResponse
+from app.schemas.devices import (
+    ClaimPayload, ClaimResponse, DevicePayload, DeviceResponse, DeviceTokenResponse, RegisterPayload, RegisterResponse,
+)
 from app.services import device_service
 
-router = APIRouter(prefix="/devices", tags=["devices"], dependencies=[Depends(get_current_admin)])
+router = APIRouter(prefix="/devices", tags=["devices"], dependencies=[Depends(require_roles("admin"))])
+# Robot tự nhận token bằng mã ghép (không cần đăng nhập): chỉ được cấp sau khi phụ huynh đã ghép, và chỉ một lần.
+claim_router = APIRouter(prefix="/devices", tags=["devices"])
+
+
+@claim_router.post("/claim", response_model=ClaimResponse)
+def claim(payload: ClaimPayload, connection: Connection):
+    return response(device_service.claim_token(connection, payload.pair_code, payload.device_secret))
+
+
+@claim_router.post("/register", response_model=RegisterResponse)
+def register(payload: RegisterPayload, connection: Connection,
+             x_provision_key: Annotated[str | None, Header()] = None):
+    """Robot tự đăng ký lần đầu bật máy, nhận mã ghép để hiện mã QR trên màn hình (không cần đăng nhập)."""
+    return response(device_service.self_register(connection, payload.device_secret, payload.label, x_provision_key))
+
+
+@claim_router.post("/heartbeat")
+def heartbeat(connection: Connection, device: Annotated[dict, Depends(get_current_device)]):
+    """Robot báo "đang chạy" mỗi 60 giây (token hợp lệ -> ghi last_seen_at); không gửi dữ liệu gì khác."""
+    return response({"status": "ok"})
 
 
 @router.get("", response_model=list[DeviceResponse])

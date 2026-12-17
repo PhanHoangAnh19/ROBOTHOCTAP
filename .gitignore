@@ -8,6 +8,8 @@ __pycache__/
 .env
 .env.*
 !.env.example
+.robot_token
+.robot_identity
 
 # IDE & API Tools
 .vscode/
@@ -49,3 +51,6 @@ videos/
 
 # Private letter configured per device
 /ai/family_letter.txt
+
+# Token / định danh của các robot chạy thử trên một máy (ROBOT_TOKEN_FILE, ROBOT_IDENTITY_FILE)
+ai/robots/

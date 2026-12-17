@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // Hộp thoại "Nạp bài học" — theo ảnh mẫu.
-import { computed, onMounted, onUnmounted, reactive, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { BookOpen, Paperclip, Send, Users } from 'lucide-vue-next'
-import { STUDENTS } from '@/data/mock'
+import { listClasses, type SchoolClass } from '@/api/family'
 import { useLessons } from '@/stores/robot'
 import { ui } from '@/stores/ui'
 
@@ -11,7 +11,8 @@ const { add } = useLessons()
 const today = () => new Date().toISOString().slice(0, 10)
 
 const form = reactive({
-  sendTo: 'class' as 'class' | 'all',
+  sendTo: 'all' as 'class' | 'all',
+  classId: null as number | null,
   date: today(),
   subject: 'Toán',
   summary: '',
@@ -19,6 +20,8 @@ const form = reactive({
   questions: '',
 })
 const errors = reactive({ summary: '' })
+const classes = ref<SchoolClass[]>([])
+const totalStudents = computed(() => classes.value.reduce((a, c) => a + c.student_count, 0))
 
 const lines = (s: string) => s.split('\n').map((l) => l.trim()).filter(Boolean)
 const canSubmit = computed(() => form.summary.trim().length > 0)
@@ -28,7 +31,8 @@ watch(
   () => ui.lessonDialogOpen,
   (open) => {
     if (!open) return
-    Object.assign(form, { sendTo: 'class', date: today(), subject: 'Toán', summary: '', keyPoints: '', questions: '' })
+    Object.assign(form, { sendTo: 'all', classId: null, date: today(), subject: 'Toán', summary: '', keyPoints: '', questions: '' })
+    listClasses().then((c) => (classes.value = c)).catch(() => (classes.value = []))
     errors.summary = ''
     if (ui.lessonAttachment) form.summary = ui.lessonAttachment.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ')
   },
@@ -53,6 +57,7 @@ function submit() {
   }
   add({
     sendTo: form.sendTo,
+    className: classes.value.find((c) => c.id === form.classId)?.name,
     date: form.date,
     subject: form.subject.trim() || 'Khác',
     summary: form.summary.trim(),
@@ -84,12 +89,14 @@ function submit() {
         <p class="mt-4 text-xs font-medium text-slate-500">Gửi cho</p>
         <div class="mt-1.5 flex flex-wrap gap-2">
           <button
+            v-for="c in classes"
+            :key="c.id"
             type="button"
-            :class="form.sendTo === 'class' ? 'border-brand-500 bg-brand-50 text-brand-700' : 'border-slate-200 text-slate-600'"
+            :class="form.sendTo === 'class' && form.classId === c.id ? 'border-brand-500 bg-brand-50 text-brand-700' : 'border-slate-200 text-slate-600'"
             class="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm"
-            @click="form.sendTo = 'class'"
+            @click="Object.assign(form, { sendTo: 'class', classId: c.id })"
           >
-            <Users class="size-4" /> Lớp 5A ({{ STUDENTS.length }})
+            <Users class="size-4" /> Lớp {{ c.name }} ({{ c.student_count }})
           </button>
           <button
             type="button"
@@ -97,7 +104,7 @@ function submit() {
             class="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm"
             @click="form.sendTo = 'all'"
           >
-            <Users class="size-4" /> Tất cả học sinh của tôi ({{ STUDENTS.length }})
+            <Users class="size-4" /> Tất cả học sinh của tôi ({{ totalStudents }})
           </button>
         </div>
 

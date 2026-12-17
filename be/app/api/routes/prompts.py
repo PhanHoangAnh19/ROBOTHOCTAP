@@ -1,12 +1,12 @@
 # Tầng route: CRUD prompt giảng giải, yêu cầu JWT quản trị.
 from fastapi import APIRouter, Depends
 
-from app.api.dependencies import Connection, Page, get_current_admin
+from app.api.dependencies import Connection, Page, require_roles
 from app.common.response import response
 from app.schemas.prompts import PromptPayload, PromptResponse
 from app.services import prompt_service
 
-router = APIRouter(prefix="/prompts", tags=["prompts"], dependencies=[Depends(get_current_admin)])
+router = APIRouter(prefix="/prompts", tags=["prompts"], dependencies=[Depends(require_roles("admin", "giao_vien"))])
 
 
 @router.get("", response_model=list[PromptResponse])

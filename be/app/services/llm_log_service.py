@@ -9,8 +9,8 @@ def record(connection, source, **fields):
     return {"status": "ok"}
 
 
-def receive_from_edge(connection, data):
-    return record(connection, "edge", **data)
+def receive_from_edge(connection, data, robot_id=None):
+    return record(connection, "edge", **data, robot_id=robot_id)
 
 
 def history(connection, page):
