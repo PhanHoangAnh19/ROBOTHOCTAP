@@ -1,0 +1,30 @@
+# Mẫu user unit systemd cho Raspberry Pi 5 (tự chạy 100% không cần bàn phím: --pi-auto).
+# Cài vào ~/.config/systemd/user/robothoctap.service rồi chạy:
+#   systemctl --user daemon-reload && systemctl --user enable --now robothoctap.service
+# Chỉnh WorkingDirectory và ExecStart nếu repo không nằm ở ~/ROBOTHOCTAP.
+# Monitor dùng GUI OpenCV + màn hình cảm xúc 10cm. Chạy từ phiên desktop và đảm bảo
+# DISPLAY/WAYLAND_DISPLAY/XAUTHORITY đã được nạp vào systemd --user.
+# Đặt BACKEND_URL / ROBOT_DEVICE_TOKEN / GEMINI_API_KEY trong ~/.config/robothoctap/monitor.env.
+# Dùng systemctl --user stop robothoctap để dừng phiên soak test.
+
+[Unit]
+Description=Robot Hoc Tap AI monitor tu dong tren Raspberry Pi 5 (--pi-auto)
+After=graphical-session.target sound.target pipewire.service pipewire-pulse.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/ROBOTHOCTAP
+Environment=PYTHONUNBUFFERED=1
+Environment=ROBOT_PICAM_WIDTH=1280
+Environment=ROBOT_PICAM_HEIGHT=720
+Environment=ROBOT_STT_MODEL=base
+Environment=ROBOT_STT_THREADS=4
+Environment=ROBOT_TTS_PREFER_CLOUD=0
+EnvironmentFile=-%h/.config/robothoctap/monitor.env
+ExecStart=%h/ROBOTHOCTAP/.venv-pi5/bin/python ai/main_monitor.py --pi-auto --camera picamera2 --log-metrics
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

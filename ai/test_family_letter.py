@@ -185,6 +185,45 @@ def test_push_khong_bi_reset_khi_reset_mac_dinh():
     assert box.peek() is None
 
 
+def test_pending_is_remote_chi_true_voi_thu_ba_me_gui_that(tmp_path):
+    # Thư demo từ env / file local KHÔNG bao giờ đủ điều kiện auto-read.
+    env_box = FamilyLetterBox(path=tmp_path / "missing.txt", env={DEFAULT_ENV_VAR: "Thư env demo"})
+    assert env_box.pending_is_remote is False
+    assert env_box.pending_source is None
+    assert env_box.peek() == "Thư env demo"
+    assert env_box.pending_source == "env"
+    assert env_box.pending_is_remote is False
+    assert env_box.ack() is True
+    assert env_box.pending_is_remote is False
+
+    letter_file = tmp_path / "thu.txt"
+    letter_file.write_text("Thư file demo", encoding="utf-8")
+    file_box = FamilyLetterBox(path=letter_file, env={})
+    assert file_box.peek() == "Thư file demo"
+    assert file_box.pending_source == "file"
+    assert file_box.pending_is_remote is False
+    file_box.ack()
+
+    # push không kèm message_id (demo UI) cũng không phải thư ba mẹ gửi thật.
+    demo_box = FamilyLetterBox(path=tmp_path / "missing.txt", env={})
+    assert demo_box.push("Thư demo tay") is True
+    assert demo_box.peek() == "Thư demo tay"
+    assert demo_box.pending_source == "queue"
+    assert demo_box.pending_is_remote is False
+    demo_box.ack()
+
+    # Chỉ thư Ba mẹ gửi từ BE/UI (có message_id) mới là remote → được auto báo/đọc.
+    remote_box = FamilyLetterBox(path=tmp_path / "missing.txt", env={})
+    assert remote_box.ingest_remote_message("msg-42", "Mẹ thương con lắm!", "Mẹ") is True
+    assert remote_box.peek() == "Mẹ nhắn con: Mẹ thương con lắm!"
+    assert remote_box.pending_source == "queue"
+    assert remote_box.pending_is_remote is True
+    assert remote_box.pending_message_id == "msg-42"
+    assert remote_box.ack() is True
+    assert remote_box.pending_is_remote is False
+    assert remote_box.pending_source is None
+
+
 def test_tham_so_khoi_tao_khong_hop_le():
     with pytest.raises(ValueError):
         FamilyLetterBox(env_var="")

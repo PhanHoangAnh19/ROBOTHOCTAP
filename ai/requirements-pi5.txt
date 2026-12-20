@@ -1,0 +1,7 @@
+# Raspberry Pi OS Bookworm arm64 and system Python 3.11.
+# MediaPipe uses the contrib OpenCV wheel, which also provides cv2.
+mediapipe==0.10.18
+opencv-contrib-python>=4.10,<4.12
+numpy>=1.24,<2
+requests>=2.31,<3
+sounddevice>=0.5,<1

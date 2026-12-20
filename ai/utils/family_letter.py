@@ -13,6 +13,9 @@ Nguyên tắc:
     - Mỗi thư chỉ đọc MỘT lần: `peek()` trả thư đang chờ, nơi gọi đọc xong mới
       `ack()`; chưa `ack()` (vd loa chưa phát được) thì `peek()` vẫn trả lại
       đúng thư đó để thử lại, nhưng đã `ack()` thì không bao giờ đọc lặp.
+    - Tự động báo/đọc (auto-read) CHỈ dành cho thư Ba mẹ gửi thật từ BE/UI
+      (`pending_is_remote is True`). Thư demo env/file local chỉ đọc thủ công
+      (phím `l` / lệnh thoại) — không tự đùng phát đọc lúc khởi động.
     - Thuần Python, không phụ thuộc thư viện ngoài, không đọc giờ hệ thống.
 
 API cho nơi nối (main_monitor):
@@ -110,24 +113,74 @@ class FamilyLetterBox:
         self.max_chars = max_chars
         self._env = env
         self._queue = deque()       # thư Backend/UI đẩy vào (chờ đọc)
+        self._seen_remote_ids: set[str] = set()
         self._acked_signature = None
         self._pending = None        # {"text", "source", "signature"} đang chờ ack
 
     # ---------- Giao diện Backend/UI (sẵn sàng nối sau) ----------
 
-    def push(self, text) -> bool:
-        """Nhận 1 dòng thư từ Backend/UI. Trả True nếu thư hợp lệ và đã xếp hàng."""
-        cleaned = clean_letter(text, self.max_chars)
+    def push(self, text, message_id=None, sender_label: str = "") -> bool:
+        """Xếp một thư vào hàng đợi; `message_id` tuỳ chọn giúp chống nhận trùng."""
+        remote_id = str(message_id).strip() if message_id is not None else ""
+        if remote_id and remote_id in self._seen_remote_ids:
+            return False
+        sender = clean_letter(sender_label, 32) if isinstance(sender_label, str) else ""
+        raw_text = f"{sender} nhắn con: {text}" if sender else text
+        cleaned = clean_letter(raw_text, self.max_chars)
         if not cleaned:
             return False
-        self._queue.append(cleaned)
+        self._queue.append({"text": cleaned, "source": "queue", "message_id": remote_id or None})
+        if remote_id:
+            self._seen_remote_ids.add(remote_id)
         return True
+
+    def ingest_remote_message(self, message_id, content, sender_label: str = "") -> bool:
+        """Nhận thư từ BE đúng một lần trong phiên, chỉ giữ bản chữ đã làm sạch trong RAM."""
+        if message_id is None or not str(message_id).strip() or not isinstance(content, str):
+            return False
+        return self.push(content, message_id=message_id, sender_label=sender_label)
 
     # ---------- Đọc thư ----------
 
     @property
     def pending(self):
         return self._pending["text"] if self._pending is not None else None
+
+    @property
+    def pending_message_id(self):
+        return self._pending.get("message_id") if self._pending is not None else None
+
+    @property
+    def pending_source(self):
+        """Nguồn thư đang chờ: 'queue' (Ba mẹ gửi qua BE/UI), 'env', 'file' hoặc None."""
+        return self._pending.get("source") if self._pending is not None else None
+
+    @property
+    def pending_is_remote(self) -> bool:
+        """
+        True CHỈ khi thư đang chờ là tin Ba mẹ thật sự gửi tới (có message_id từ BE/UI).
+
+        Thư demo từ env `AI_FAMILY_LETTER` hay file local `ai/family_letter.txt`
+        luôn trả False → monitor chỉ auto-báo/đọc thư remote; thư local/demo chỉ
+        được đọc khi bấm `l` hoặc lệnh thoại thủ công.
+        """
+        return bool(self._pending is not None and self._pending.get("message_id"))
+
+    @property
+    def seen_remote_ids(self):
+        """Read-only copy for the poller to recognize a redelivery after failed ACK."""
+        return frozenset(self._seen_remote_ids)
+
+    def is_remote_pending(self, message_id) -> bool:
+        remote_id = str(message_id) if message_id is not None else ""
+        if self._pending and self._pending.get("message_id") == remote_id:
+            return True
+        return any(item.get("message_id") == remote_id for item in self._queue)
+
+    def peek_with_id(self):
+        """Return `(text, remote_message_id)` while preserving the legacy `peek()` API."""
+        text = self.peek()
+        return (text, self.pending_message_id) if text is not None else (None, None)
 
     def peek(self):
         """
@@ -139,9 +192,9 @@ class FamilyLetterBox:
             return self._pending["text"]
 
         if self._queue:
-            text = self._queue[0]
-            self._pending = {"text": text, "source": "queue", "signature": None}
-            return text
+            self._pending = dict(self._queue[0])
+            self._pending["signature"] = None
+            return self._pending["text"]
 
         text, source = self._read_local_source()
         if not text:
@@ -157,7 +210,7 @@ class FamilyLetterBox:
             return False
         source = self._pending["source"]
         if source == "queue":
-            if self._queue and self._queue[0] == self._pending["text"]:
+            if self._queue and self._queue[0].get("text") == self._pending["text"]:
                 self._queue.popleft()
         else:
             self._acked_signature = self._pending["signature"]

@@ -18,7 +18,7 @@ import numpy as np
 
 VALID_MOODS = (
     "idle", "happy", "praise", "thinking", "nudge", "sleepy", "shield", "blush", "snooze",
-    "letter", "water", "break", "care",
+    "letter", "water", "break", "care", "listening",
 )
 
 # Bảng màu BGR gọn, độ tương phản cao, dịu mắt cho trẻ 6–12 tuổi (tối ưu màn hình ~10cm)
@@ -36,6 +36,25 @@ _RED_MASK = (55, 55, 215)       # Mặt nạ đỏ che vùng nhạy cảm
 _TEXT_MAIN = (242, 240, 236)
 _TEXT_MUTED = (182, 178, 170)
 
+_TEACHER_THEMES = {
+    "amber": (80, 200, 250),    # 1. Cô Minh — Toán, Tin học & Logic (vàng cam ấm)
+    "rose": (165, 145, 255),    # 2. Cô Lan — Tiếng Việt, Văn & Đạo đức (hồng dịu)
+    "teal": (230, 225, 100),    # 3. Cô Sunny — Tiếng Anh & Song ngữ (xanh ngọc)
+    "emerald": (130, 235, 130), # 4. Thầy Khoa — Tự nhiên Xã hội, Khoa học & STEM (xanh lá khám phá)
+    "indigo": (250, 175, 110),  # 5. Thầy Nam — Lịch sử, Địa lý & Thể chất/Kỹ năng (xanh lam ấm)
+    "violet": (240, 140, 215),  # 6. Thầy Bi — Năng khiếu: Mỹ thuật, Âm nhạc, Cờ vua (tím sáng tạo)
+}
+
+
+def _ascii_label(text: str) -> str:
+    """Chuẩn hóa nhãn ngắn sang ASCII sạch cho OpenCV putText (không vỡ dấu)."""
+    if not text:
+        return ""
+    import unicodedata
+    cleaned = text.replace("đ", "d").replace("Đ", "D")
+    return unicodedata.normalize("NFKD", cleaned).encode("ascii", "ignore").decode("ascii").strip()
+
+
 _MOOD_COLORS = {
     "idle": _CYAN,
     "happy": _GREEN,
@@ -50,6 +69,7 @@ _MOOD_COLORS = {
     "water": _SKY_BLUE,
     "break": _GREEN,
     "care": _ROSE,
+    "listening": _CYAN,
 }
 
 _MOOD_BADGES = {
@@ -66,6 +86,7 @@ _MOOD_BADGES = {
     "water": "UONG NGUM NUOC NHA!",
     "break": "NGHI MAT & VUON VAI!",
     "care": "CO DANG NGHE CON NE",
+    "listening": "DANG NGHE CON NOI...",
 }
 
 
@@ -170,11 +191,19 @@ class RobotFaceRenderer:
         subtitle: str = "",
         snooze_seconds: float = 0.0,
         visual_nudge: bool = False,
+        teacher_name: str = "",
+        theme: str = "",
+        bilingual: bool = False,
     ) -> np.ndarray:
-        """Trả ảnh BGR khuôn mặt Robot; dùng lại cache nếu chưa tới nhịp target_fps và trạng thái không đổi."""
+        """Trả ảnh BGR khuôn mặt 10cm; dùng lại cache nếu chưa tới nhịp target_fps và trạng thái không đổi."""
         norm_mood = mood if mood in VALID_MOODS else "idle"
         snooze_sec = max(0, int(math.ceil(snooze_seconds))) if snooze_seconds > 0 else 0
-        key = (norm_mood, subtitle[:48], snooze_sec, bool(visual_nudge))
+        norm_teacher = _ascii_label(teacher_name).upper()[:24]
+        norm_theme = theme if theme in _TEACHER_THEMES else ""
+        key = (
+            norm_mood, subtitle[:48], snooze_sec, bool(visual_nudge),
+            norm_teacher, norm_theme, bool(bilingual),
+        )
 
         if (
             self._cached_frame is not None
@@ -184,7 +213,10 @@ class RobotFaceRenderer:
         ):
             return self._cached_frame
 
-        canvas = self._draw(norm_mood, now, subtitle, snooze_sec, bool(visual_nudge))
+        canvas = self._draw(
+            norm_mood, now, subtitle, snooze_sec, bool(visual_nudge),
+            norm_teacher, norm_theme, bool(bilingual),
+        )
         self._cached_frame = canvas
         self._last_render_at = now
         self._last_key = key
@@ -198,27 +230,38 @@ class RobotFaceRenderer:
         subtitle: str,
         snooze_sec: int,
         visual_nudge: bool,
+        teacher_name: str = "",
+        theme: str = "",
+        bilingual: bool = False,
     ) -> np.ndarray:
         w, h = self.width, self.height
         canvas = np.full((h, w, 3), _BG_DARK, dtype=np.uint8)
-        accent = _MOOD_COLORS.get(mood, _CYAN)
+        theme_color = _TEACHER_THEMES.get(theme)
+        accent = theme_color if (theme_color is not None and mood == "idle") else _MOOD_COLORS.get(mood, _CYAN)
 
-        # Khung màn hình khuôn mặt bo góc gọn gàng
+        # Khung màn hình khuôn mặt bo góc gọn gàng (nhận diện cô bằng tông viền khi không bị nudge)
         pad = 16
-        border_color = _AMBER if visual_nudge else accent
-        border_thickness = 5 if visual_nudge else 2
+        border_color = _AMBER if visual_nudge else (theme_color if theme_color is not None and mood in ("idle", "happy", "thinking") else accent)
+        border_thickness = 5 if visual_nudge else 3 if theme_color is not None else 2
         cv2.rectangle(canvas, (pad, pad), (w - pad, h - pad), _PANEL_DARK, -1)
         cv2.rectangle(canvas, (pad, pad), (w - pad, h - pad), border_color, border_thickness)
 
-        # Đầu đề nhỏ góc trên
-        cv2.putText(canvas, "ROBOT HOC TAP · F3", (pad + 14, pad + 24),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.48, _TEXT_MUTED, 1, cv2.LINE_AA)
+        # Đầu đề tên Cô (gọn rõ trên màn 10cm) + huy hiệu VI/EN hoặc Yên lặng góc phải
+        header_text = teacher_name if teacher_name else "CO GIAO AI"
+        header_color = theme_color if theme_color is not None else _TEXT_MUTED
+        cv2.putText(canvas, header_text, (pad + 14, pad + 24),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.50, header_color, 1, cv2.LINE_AA)
         if snooze_sec > 0:
             mm, ss = divmod(snooze_sec, 60)
             pill = f"YEN LANG {mm:02d}:{ss:02d}"
             cv2.rectangle(canvas, (w - pad - 142, pad + 8), (w - pad - 10, pad + 30), (70, 62, 52), -1)
             cv2.putText(canvas, pill, (w - pad - 134, pad + 24),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.45, _AMBER, 1, cv2.LINE_AA)
+        elif bilingual:
+            cv2.rectangle(canvas, (w - pad - 76, pad + 8), (w - pad - 10, pad + 30), (65, 85, 80), -1)
+            cv2.rectangle(canvas, (w - pad - 76, pad + 8), (w - pad - 10, pad + 30), _TEACHER_THEMES["teal"], 1)
+            cv2.putText(canvas, "VI/EN", (w - pad - 66, pad + 24),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.46, _TEACHER_THEMES["teal"], 1, cv2.LINE_AA)
 
         cx = w // 2
         eye_y = int(h * 0.40)
@@ -275,6 +318,10 @@ class RobotFaceRenderer:
                 # Mắt tròn tươi tắn kèm ánh xanh mát nhắc uống nước
                 cv2.ellipse(canvas, (ex, eye_y), (rx, ry), 0, 0, 360, accent, -1, cv2.LINE_AA)
                 cv2.circle(canvas, (ex - rx // 3, eye_y - ry // 3), max(5, rx // 3), (255, 255, 255), -1, cv2.LINE_AA)
+            elif mood == "listening":
+                # Mắt mở to sáng rõ lắng nghe bé nói
+                cv2.ellipse(canvas, (ex, eye_y), (rx + 2, ry + 2), 0, 0, 360, accent, -1, cv2.LINE_AA)
+                cv2.circle(canvas, (ex - rx // 3, eye_y - ry // 3), max(6, rx // 3), (255, 255, 255), -1, cv2.LINE_AA)
             elif mood == "snooze":
                 # Mắt khép thư giãn u u
                 cv2.ellipse(canvas, (ex, eye_y - 4), (rx, ry // 2), 0, 20, 160, accent, 4, cv2.LINE_AA)
@@ -390,6 +437,11 @@ class RobotFaceRenderer:
             cv2.circle(canvas, (cx + r_c // 2 + 2, hy - 4), r_c // 2 + 4, _HEART_RED, -1, cv2.LINE_AA)
             pts = np.array([[cx - r_c - 5, hy], [cx + r_c + 5, hy], [cx, hy + r_c + 12]], dtype=np.int32)
             cv2.fillPoly(canvas, [pts], _HEART_RED)
+        elif mood == "listening":
+            # 5 cột sóng âm nhấp nháy rõ ràng khi micro đang thu tiếng bé (màn hình 10cm)
+            for idx, dx in enumerate((-32, -16, 0, 16, 32)):
+                amp = 8 + int(round(12 * abs(math.sin(now * 6.0 + idx * 0.9))))
+                cv2.line(canvas, (cx + dx, my - amp), (cx + dx, my + amp), accent, 5, cv2.LINE_AA)
         elif mood == "snooze":
             cv2.line(canvas, (cx - 18, my), (cx + 18, my), accent, 3, cv2.LINE_AA)
         else:

@@ -99,3 +99,23 @@ def test_10cm_family_moods_are_visually_distinct():
     for i in range(len(keys)):
         for j in range(i + 1, len(keys)):
             assert not np.array_equal(frames[keys[i]], frames[keys[j]])
+
+
+def test_teacher_themes_and_bilingual_badge_are_distinct():
+    renderer = RobotFaceRenderer()
+    specs = [
+        ("Cô Minh · Toán", "amber", False),
+        ("Cô Lan · Tiếng Việt", "rose", False),
+        ("Cô Sunny · Tiếng Anh", "teal", True),
+        ("Thầy Khoa · Khoa học", "emerald", False),
+        ("Thầy Nam · Sử-Địa", "indigo", False),
+        ("Thầy Bi · Năng khiếu", "violet", False),
+    ]
+    frames = [
+        renderer.render(mood="idle", now=1.0 + i * 0.01, teacher_name=name, theme=theme, bilingual=bi)
+        for i, (name, theme, bi) in enumerate(specs)
+    ]
+    assert renderer.render_count == 6
+    for i in range(len(frames)):
+        for j in range(i + 1, len(frames)):
+            assert not np.array_equal(frames[i], frames[j])

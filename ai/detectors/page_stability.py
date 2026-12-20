@@ -1,6 +1,53 @@
+from collections import deque
 import cv2
 import time
 import numpy as np
+
+
+def _frame_sharpness(image: np.ndarray) -> float:
+    """Chấm điểm độ nét Laplacian (thu về tối đa 640px chiều rộng, không phóng to crop nhỏ)."""
+    if image is None or image.size == 0:
+        return 0.0
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+    h, w = gray.shape[:2]
+    if w > 640:
+        gray = cv2.resize(gray, (640, max(1, int(round(h * 640.0 / w)))), interpolation=cv2.INTER_AREA)
+    return float(cv2.Laplacian(gray, cv2.CV_64F).var())
+
+
+class PageBurstBuffer:
+    """
+    Bộ đệm RAM giữ tối đa N khung hình trang vở vừa ổn định (0 byte đĩa Q10)
+    để tự chọn khung hình NÉT NHẤT khi chụp gửi lên AI, và xóa sạch ngay sau khi lấy.
+    """
+
+    def __init__(self, maxlen: int = 5):
+        self._items: deque[tuple[float, np.ndarray]] = deque(maxlen=max(1, int(maxlen)))
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def push(self, frame: np.ndarray | None, sharpness: float | None = None) -> float:
+        if frame is None or getattr(frame, "size", 0) == 0:
+            return 0.0
+        score = float(sharpness) if sharpness is not None else _frame_sharpness(frame)
+        self._items.append((score, frame.copy()))
+        return score
+
+    def best_frame(self) -> tuple[np.ndarray | None, float]:
+        if not self._items:
+            return None, 0.0
+        score, frame = max(self._items, key=lambda item: item[0])
+        return frame, score
+
+    def pop_best(self) -> tuple[np.ndarray | None, float]:
+        frame, score = self.best_frame()
+        self.clear()
+        return frame, score
+
+    def clear(self) -> None:
+        self._items.clear()
+
 
 class PageStabilityDetector:
     """
@@ -9,7 +56,7 @@ class PageStabilityDetector:
     2. Không bị che: Không có bàn tay bé che đè lên nội dung trang vở (> 12% diện tích da).
     3. Thời gian ổn định: Duy trì cả 2 điều kiện trên liên tục >= 1.0 giây.
     """
-    def __init__(self, required_duration=1.0, movement_threshold=18.0, max_hand_coverage=0.15):
+    def __init__(self, required_duration=0.8, movement_threshold=22.0, max_hand_coverage=0.15):
         self.required_duration = required_duration
         self.movement_threshold = movement_threshold
         self.max_hand_coverage = max_hand_coverage

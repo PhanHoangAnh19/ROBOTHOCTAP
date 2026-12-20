@@ -30,6 +30,11 @@ GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:ge
 OFFLINE_ANSWER = "[Chế độ Offline] Cô chưa kết nối được AI, con thử lại sau nhé."
 ERROR_ANSWER = "[Lỗi kết nối] Cô chưa nhận được câu trả lời, con chụp lại sau một chút nhé."
 MAX_RETRIES = 1
+# Tắt "suy nghĩ" (thinkingBudget=0) cho Gemini 2.5/3.5 để trả lời hội thoại trẻ nhanh (<1s).
+# Model cũ/không hỗ trợ field này sẽ trả HTTP 400 → tự gọi lại ngay không kèm thinkingConfig.
+FAST_THINKING_MODEL_RE = re.compile(r"^gemini-(?:2\.5|3\.5)(?:[-._]|$)")
+FAST_THINKING_ALIASES = ("gemini-flash-lite-latest",)
+_THINKING_REJECTION_MARKERS = ("thinkingconfig", "thinkingbudget", "thinking")
 # Google khai tử model cũ bất kỳ lúc nào (gemini-2.5-flash đã trả 404 với khóa tạo sau 28/05/2026).
 # Giữ danh sách dự phòng để robot tự chuyển model thay vì báo lỗi kết nối vô ích.
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
@@ -43,17 +48,19 @@ SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 PAGE_INSTRUCTION = (
     "Đọc ảnh của lượt hiện tại trước khi trả lời. Đây là vở tiểu học Việt Nam: "
     "trang có thể hơi nghiêng, có ô ly/kẻ dòng, chữ bút chì nhạt hoặc bút bi xanh, "
-    "có chữ gạch xóa/nháp. Hãy bám sát nét chữ thật trên ảnh, ưu tiên đọc chính xác "
-    "các con số, phép tính và dấu câu trước khi nêu ngắn gọn phần đề bài thực sự "
-    "đọc được, rồi gợi ý bước đầu. Dùng các lượt trước để hiểu câu hỏi nối tiếp, "
-    "nhưng đừng lấy đề cũ thay cho chữ trên ảnh mới. Nếu chữ không đọc được, "
-    "nói rõ phần nào chưa đọc được và nhờ đưa trang gần hơn hoặc chụp lại. "
-    "Không đoán chữ hoặc số bị mờ; chỗ đã gạch xóa/nháp không tính là đề chính. "
-    "Giọng nói với bé: luôn xưng \"cô\" và gọi \"con\", ấm áp, dễ thương, có cảm xúc "
-    "như cô giáo gần gũi (\"Con ơi...\", \"À ha, cô thấy rồi nè!\", \"Giỏi quá trời luôn!\"). "
-    "Mỗi lượt chỉ 2–3 câu ngắn (khoảng 45–60 từ), chỉ gợi đúng 1 bước nhỏ thật dễ nhớ; "
-    "cuối lượt hỏi han bé như \"Con hiểu chỗ này chưa nè?\", \"Con nghe rõ hong?\", "
-    "\"Con nghe kịp hong, có cần cô đọc lại chậm hơn không?\"."
+    "có chữ gạch xóa/nháp. Hãy đọc kỹ từng dòng, từng con số, phép tính, đơn vị đo "
+    "và dấu tiếng Việt (sắc, huyền, hỏi, ngã, nặng) thật chính xác; bám sát nét chữ "
+    "thật trên ảnh mới, dùng các lượt trước để hiểu câu hỏi nối tiếp nhưng đừng lấy "
+    "đề cũ thay cho chữ trên ảnh mới. Nếu bé nêu rõ đang hỏi bài nào (ví dụ \"bài 2\", "
+    "\"câu 3\"), hãy tập trung đúng bài đó. Sau khi đọc, nhắc lại thật ngắn gọn đề bài "
+    "vừa đọc được để bé xác nhận đúng bài, rồi chỉ gợi ý bước đầu, không giải hết hộ bé. "
+    "Không đoán hay bịa chữ, số khi mờ; chỗ đã gạch xóa/nháp không tính là đề chính; "
+    "nếu chữ không đọc được, nói rõ phần nào chưa đọc được và nhờ bé đưa trang gần hơn "
+    "hoặc chụp lại. Giọng nói với bé: luôn xưng \"cô\" và gọi \"con\", ấm áp, dễ thương, "
+    "có cảm xúc như cô giáo gần gũi (\"Con ơi...\", \"À ha, cô thấy rồi nè!\", "
+    "\"Giỏi quá trời luôn!\"). Mỗi lượt chỉ 2–3 câu ngắn (khoảng 45–60 từ), chỉ gợi đúng "
+    "1 bước nhỏ thật dễ nhớ; cuối lượt hỏi han bé như \"Con hiểu chỗ này chưa nè?\", "
+    "\"Con nghe rõ hong?\", \"Con nghe kịp hong, có cần cô đọc lại chậm hơn không?\"."
 )
 # Lượt hỏi tiếp bằng chữ không có ảnh mới: nếu dùng PAGE_INSTRUCTION, model sẽ trả lời
 # "không có ảnh" thay vì giải thích tiếp — đúng lỗi gặp khi đo Q8/#21.
@@ -64,8 +71,28 @@ FOLLOWUP_INSTRUCTION = (
     "giọng dịu dàng, có cảm xúc; mỗi lượt chỉ 2–3 câu ngắn (khoảng 45–60 từ), gợi đúng "
     "1 bước nhỏ, cuối lượt hỏi han bé như \"Con hiểu chưa nè?\", \"Con nghe rõ hong?\", "
     "\"Có cần cô đọc lại chậm hơn không?\". Nếu câu hỏi bắt buộc phải nhìn lại trang "
-    "mà ngữ cảnh chưa đủ, nhờ bé đưa trang vào khung rồi bấm c để chụp lại."
+    "mà ngữ cảnh chưa đủ, nhờ bé đưa trang vào khung để cô tự chụp lại khi trang đứng yên "
+    "(trên laptop có thể bấm c để chụp lại ngay)."
 )
+
+
+def _resolve_salutation(salutation: str | None, system_prompt: str) -> str:
+    """Chọn vai xưng hô cho lời hướng dẫn; mặc định 'cô' để giữ hành vi cũ."""
+    if isinstance(salutation, str):
+        value = salutation.strip().casefold()
+        if value in ("cô", "thầy"):
+            return value
+    if isinstance(system_prompt, str):
+        if 'xưng "thầy"' in system_prompt or "THẦY GIÁO ĐANG DẠY" in system_prompt:
+            return "thầy"
+    return "cô"
+
+
+def _instruction_for_salutation(instruction: str, salutation: str) -> str:
+    """Đổi lời hướng dẫn 'cô' → 'thầy' khi hồ sơ giáo viên là thầy."""
+    if salutation == "thầy" and isinstance(instruction, str):
+        return instruction.replace("cô", "thầy")
+    return instruction
 
 
 def new_session_id(now: datetime | None = None) -> str:
@@ -102,6 +129,42 @@ def _load_dotenv(path: str = os.path.join(AI_DIR, ".env")) -> None:
                 continue
             key, value = line.split("=", 1)
             os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+def _fast_thinking_config(model: str) -> dict | None:
+    """Trả về thinkingConfig tắt suy nghĩ cho model hội thoại Gemini 2.5/3.5, còn lại None."""
+    name = str(model or "").strip().lower()
+    if name in FAST_THINKING_ALIASES or FAST_THINKING_MODEL_RE.match(name):
+        return {"thinkingBudget": 0}
+    return None
+
+
+def _is_thinking_config_rejection(res) -> bool:
+    """HTTP 400 có phải do model không hỗ trợ thinkingConfig/thinkingBudget không."""
+    text = ""
+    try:
+        raw = getattr(res, "text", None)
+        if isinstance(raw, str) and raw.strip():
+            text = raw
+    except Exception:
+        text = ""
+    if not text:
+        try:
+            body = res.json()
+            if isinstance(body, dict):
+                import json as _json
+                text = _json.dumps(body, ensure_ascii=False)
+        except Exception:
+            text = ""
+    low = text.casefold()
+    if any(marker in low for marker in _THINKING_REJECTION_MARKERS):
+        return True
+    if "generation_config" in low and ("unknown name" in low or "invalid json payload" in low):
+        return True
+    # Gemini 3.5 Flash Lite từ chối thinkingBudget=0 bằng 400 "INVALID_ARGUMENT" chung
+    # ("Request contains an invalid argument.") không nêu tên field. Coi đây là lý do
+    # cần thử lại KHÔNG kèm thinkingConfig; lỗi thật sẽ vẫn 400 ở lần gọi sau.
+    return "invalid_argument" in low or "request contains an invalid argument" in low
 
 
 def _usage(body: dict) -> dict:
@@ -144,10 +207,25 @@ class PageTutorClient:
         self.session_id = new_session_id()
         self.last_reset_reason = "start"
         self._last_activity = time.monotonic()
+        # Model đã trả HTTP 400 vì không hỗ trợ thinkingConfig (khỏi gửi lại field này).
+        self._thinking_unsupported_models: set[str] = set()
 
     @property
     def configured(self) -> bool:
         return bool(self.api_key)
+
+    def set_system_prompt(self, prompt: str) -> None:
+        """
+        Đổi prompt nền theo cô giáo / chế độ song ngữ hiện tại (teacher_personas).
+
+        Chỉ đổi prompt của các lượt SAU; lịch sử phiên đang giữ vẫn nguyên.
+        Prompt rỗng hoặc sai kiểu là lỗi lập trình nên báo ngay để tránh gửi
+        systemInstruction hỏng lên API.
+        """
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError("system_prompt phải là chuỗi không rỗng")
+        with self._lock:
+            self.system_prompt = prompt
 
     @property
     def turns(self) -> int:
@@ -200,10 +278,17 @@ class PageTutorClient:
             self._last_activity = time.monotonic()
             return True
 
-    def ask_page(self, image_jpeg: bytes, question: str, estimated_image_tokens: int = 0) -> dict:
+    def ask_page(self, image_jpeg: bytes, question: str, estimated_image_tokens: int = 0,
+                 system_prompt: str | None = None,
+                 salutation: str | None = None) -> dict:
         """
         Gửi ảnh JPEG (đã qua cổng + đã tối ưu) và câu hỏi của bé. Không bao giờ ném lỗi:
         luôn trả dict dùng được cho log, kể cả khi offline/lỗi mạng (D3 suy giảm êm).
+
+        `system_prompt`: prompt theo thầy/cô giáo/chế độ song ngữ cho riêng lượt này.
+        Bỏ trống → dùng prompt nền đã đặt bằng `set_system_prompt`/lúc khởi tạo.
+        `salutation`: "cô" | "thầy" để chỉnh lời hướng dẫn cho khớp vai; bỏ trống thì
+        tự nhận ra từ `system_prompt` nếu có.
         """
         return self._ask(
             parts=[
@@ -212,18 +297,25 @@ class PageTutorClient:
             ],
             question=question,
             estimated_image_tokens=estimated_image_tokens,
+            system_prompt=system_prompt,
+            salutation=salutation,
         )
 
-    def ask_followup(self, question: str) -> dict:
+    def ask_followup(self, question: str, system_prompt: str | None = None,
+                     salutation: str | None = None) -> dict:
         """
         Hỏi tiếp trong cùng phiên mà không cần chụp lại trang (issue #21, mục 3.3).
         Chỉ gửi chữ, không kèm ảnh — lịch sử phiên giúp robot hiểu câu nối tiếp.
+
+        `system_prompt`: prompt theo thầy/cô giáo/chế độ song ngữ cho riêng lượt này.
         """
         return self._ask(parts=[{"text": question}], question=question, estimated_image_tokens=0,
-                         instruction=FOLLOWUP_INSTRUCTION)
+                         instruction=FOLLOWUP_INSTRUCTION, system_prompt=system_prompt,
+                         salutation=salutation)
 
     def _ask(self, parts: list, question: str, estimated_image_tokens: int = 0,
-             instruction: str = PAGE_INSTRUCTION) -> dict:
+             instruction: str = PAGE_INSTRUCTION, system_prompt: str | None = None,
+             salutation: str | None = None) -> dict:
         result = {
             "status": "offline", "answer": OFFLINE_ANSWER, "provider": "Gemini", "model": self.model,
             "input_tokens": 0, "output_tokens": 0, "image_tokens": 0, "llm_latency_ms": None,
@@ -236,10 +328,20 @@ class PageTutorClient:
         session_seq, active_session_id, history = self._begin_turn()
         prior_turns = len(history) // 2
         result.update(session_id=active_session_id, session_turns=prior_turns)
+        # Prompt theo cô/chế độ song ngữ chỉ áp cho lượt này nếu được truyền vào;
+        # prompt rỗng/sai kiểu quay về prompt nền để không gửi systemInstruction hỏng.
+        with self._lock:
+            base_prompt = self.system_prompt
+        if isinstance(system_prompt, str) and system_prompt.strip():
+            base_prompt = system_prompt
+        effective_instruction = _instruction_for_salutation(
+            instruction, _resolve_salutation(salutation, base_prompt)
+        )
+        base_generation_config = {"maxOutputTokens": 1024, "temperature": 0.4}
         payload = {
-            "systemInstruction": {"parts": [{"text": f"{self.system_prompt}\n\n{instruction}"}]},
+            "systemInstruction": {"parts": [{"text": f"{base_prompt}\n\n{effective_instruction}"}]},
             "contents": [*history, {"role": "user", "parts": parts}],
-            "generationConfig": {"maxOutputTokens": 1024, "temperature": 0.4},
+            "generationConfig": dict(base_generation_config),
         }
         model_choices = [self.model] + [m for m in MODEL_FALLBACKS if m != self.model]
         model_index = 0
@@ -250,12 +352,22 @@ class PageTutorClient:
             model = model_choices[model_index]
             url = GEMINI_URL.format(model=model)
             result["model"] = model
+            generation_config = dict(base_generation_config)
+            thinking_config = _fast_thinking_config(model)
+            if thinking_config is not None and model not in self._thinking_unsupported_models:
+                generation_config["thinkingConfig"] = thinking_config
+            payload["generationConfig"] = generation_config
             try:
                 res = requests.post(url, json=payload, headers=headers, timeout=self.timeout)
                 if res.status_code == 404 and model_index + 1 < len(model_choices):
                     # Model cấu hình bị Google khai tử hoặc không cấp quyền → thử model dự phòng.
                     # Không tính là một lần retry mạng nên không chờ thêm.
                     model_index += 1
+                    continue
+                if (res.status_code == 400 and "thinkingConfig" in generation_config
+                        and _is_thinking_config_rejection(res)):
+                    # Model không hỗ trợ thinkingConfig → gọi lại ngay cùng model không kèm field này.
+                    self._thinking_unsupported_models.add(model)
                     continue
                 retryable = res.status_code == 429 or res.status_code >= 500
                 if res.status_code != 200:

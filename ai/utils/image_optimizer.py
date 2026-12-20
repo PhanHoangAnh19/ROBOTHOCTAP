@@ -32,10 +32,39 @@ ILLUMINATION_SMALL_WIDTH = 96
 UNSHARP_AMOUNT = 0.30
 UNSHARP_SIGMA  = 1.0
 
+# Preset xử lý ảnh:
+#   - "balanced": giữ nguyên 100% pipeline mặc định (nhẹ, nhanh, hợp đồng 520/70).
+#   - "high_accuracy": dành cho chụp trang vở đọc chữ viết tay/bút chì/bút bi trên
+#     giấy ô ly — giảm nhiễu hạt giữ cạnh nét, làm đều bóng đổ mạnh hơn, CLAHE lưới
+#     mịn hơn và Unsharp vừa phải để không làm vỡ dấu tiếng Việt.
+PRESET_BALANCED = "balanced"
+PRESET_HIGH_ACCURACY = "high_accuracy"
+VALID_PRESETS = (PRESET_BALANCED, PRESET_HIGH_ACCURACY)
+
+HIGH_ACCURACY_ILLUMINATION_STRENGTH = 0.60
+HIGH_ACCURACY_CLAHE_CLIP_LIMIT = 1.8
+HIGH_ACCURACY_CLAHE_TILE_GRID = (12, 12)
+HIGH_ACCURACY_DENOISE_D = 5
+HIGH_ACCURACY_DENOISE_SIGMA_COLOR = 16.0
+HIGH_ACCURACY_DENOISE_SIGMA_SPACE = 16.0
+HIGH_ACCURACY_UNSHARP_AMOUNT = 0.35
+HIGH_ACCURACY_UNSHARP_SIGMA = 0.85
+
 
 # ──────────────────────────────────────────────
 # CÁC HÀM ĐƠN LẺ
 # ──────────────────────────────────────────────
+
+def _normalize_preset(preset: str) -> str:
+    """Chuẩn hoá tên preset xử lý ảnh; preset lạ báo lỗi ngay thay vì đoán ngầm."""
+    if not isinstance(preset, str):
+        raise ValueError(f"preset phải là chuỗi, nhận {preset!r}")
+    normalized = preset.strip().lower()
+    if normalized not in VALID_PRESETS:
+        raise ValueError(
+            f"preset không hợp lệ: {preset!r} (chỉ hỗ trợ {', '.join(VALID_PRESETS)})"
+        )
+    return normalized
 
 def downscale(image: np.ndarray, max_width: int = DEFAULT_MAX_WIDTH) -> np.ndarray:
     """
@@ -95,40 +124,76 @@ def _unsharp_mask(l_channel: np.ndarray, amount: float = UNSHARP_AMOUNT,
     return cv2.addWeighted(l_channel, 1.0 + amount, blurred, -amount, 0)
 
 
-def enhance_contrast(image: np.ndarray) -> np.ndarray:
+def _reduce_grain(l_channel: np.ndarray, d: int = HIGH_ACCURACY_DENOISE_D,
+                  sigma_color: float = HIGH_ACCURACY_DENOISE_SIGMA_COLOR,
+                  sigma_space: float = HIGH_ACCURACY_DENOISE_SIGMA_SPACE) -> np.ndarray:
     """
-    Tăng khả năng đọc chữ trên trang vở bằng 3 bước thuần OpenCV:
-        1. Làm đều ánh sáng nhẹ trên kênh L (giảm bóng đổ/đèn lệch góc)
-        2. CLAHE (clipLimit=2.2) tăng tương phản cục bộ cho bút chì/bút bi nhạt
-        3. Unsharp Mask nhẹ làm sắc nét nét chữ, hạn chế nhiễu và quầng
+    Giảm nhiễu hạt nhẹ kiểu bilateral trên kênh L: làm phẳng hạt nhiễu ở nền giấy
+    nhưng giữ cạnh nét chữ và dấu tiếng Việt (không nhòe nét như lọc trung bình).
+    """
+    if d <= 0 or l_channel.size == 0 or min(l_channel.shape[:2]) < 8:
+        return l_channel
+    return cv2.bilateralFilter(l_channel, d, sigma_color, sigma_space)
+
+
+def _enhance_luminance(l_channel: np.ndarray, preset: str) -> np.ndarray:
+    """Chuỗi tăng cường kênh sáng L theo preset đã chuẩn hoá."""
+    if preset == PRESET_HIGH_ACCURACY:
+        l_enhanced = _reduce_grain(l_channel)
+        l_enhanced = _level_illumination(
+            l_enhanced, strength=HIGH_ACCURACY_ILLUMINATION_STRENGTH)
+        clahe = cv2.createCLAHE(
+            clipLimit=HIGH_ACCURACY_CLAHE_CLIP_LIMIT,
+            tileGridSize=HIGH_ACCURACY_CLAHE_TILE_GRID,
+        )
+        l_enhanced = clahe.apply(l_enhanced)
+        return _unsharp_mask(
+            l_enhanced,
+            amount=HIGH_ACCURACY_UNSHARP_AMOUNT,
+            sigma=HIGH_ACCURACY_UNSHARP_SIGMA,
+        )
+
+    l_enhanced = _level_illumination(l_channel)
+    clahe = cv2.createCLAHE(clipLimit=CLAHE_CLIP_LIMIT, tileGridSize=CLAHE_TILE_GRID)
+    l_enhanced = clahe.apply(l_enhanced)
+    return _unsharp_mask(l_enhanced)
+
+
+def enhance_contrast(image: np.ndarray, preset: str = PRESET_BALANCED) -> np.ndarray:
+    """
+    Tăng khả năng đọc chữ trên trang vở bằng các bước thuần OpenCV trên kênh L:
+        - preset "balanced" (mặc định, giữ nguyên hành vi cũ):
+            1. Làm đều ánh sáng nhẹ trên kênh L (giảm bóng đổ/đèn lệch góc)
+            2. CLAHE (clipLimit=2.2) tăng tương phản cục bộ cho bút chì/bút bi nhạt
+            3. Unsharp Mask nhẹ làm sắc nét nét chữ, hạn chế nhiễu và quầng
+        - preset "high_accuracy" (đọc chữ viết tay/bút chì/ô ly chính xác hơn):
+            1. Giảm nhiễu hạt nhẹ bằng bilateral trên kênh L, giữ cạnh nét và dấu
+            2. Làm đều bóng đổ mạnh hơn (strength=0.60)
+            3. CLAHE lưới mịn hơn (clipLimit=1.8, tile 12×12)
+            4. Unsharp vừa phải (amount=0.35, sigma=0.85) để không vỡ dấu tiếng Việt
 
     Chỉ xử lý kênh sáng L trong không gian LAB nên giữ nguyên màu chữ
     (bút bi xanh/đỏ, giấy kem) và không làm đổi kích thước ảnh.
 
     Args:
-        image: Ảnh numpy array BGR (hoặc grayscale 2D).
+        image:  Ảnh numpy array BGR (hoặc grayscale 2D).
+        preset: "balanced" (mặc định) hoặc "high_accuracy".
 
     Returns:
         Ảnh cùng định dạng BGR/grayscale với chữ rõ và nền đều hơn.
     """
+    preset_name = _normalize_preset(preset)
     if image is None or image.size == 0:
         return image
 
     # Ảnh xám: chỉ có kênh L, áp dụng trực tiếp chuỗi tăng cường.
     if image.ndim == 2:
-        l_enhanced = _level_illumination(image)
-        clahe = cv2.createCLAHE(clipLimit=CLAHE_CLIP_LIMIT, tileGridSize=CLAHE_TILE_GRID)
-        l_enhanced = clahe.apply(l_enhanced)
-        return _unsharp_mask(l_enhanced)
+        return _enhance_luminance(image, preset_name)
 
     # Chuyển sang không gian màu LAB để chỉ xử lý kênh độ sáng (L)
     lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
     l_channel, a_channel, b_channel = cv2.split(lab)
-
-    l_enhanced = _level_illumination(l_channel)
-    clahe = cv2.createCLAHE(clipLimit=CLAHE_CLIP_LIMIT, tileGridSize=CLAHE_TILE_GRID)
-    l_enhanced = clahe.apply(l_enhanced)
-    l_enhanced = _unsharp_mask(l_enhanced)
+    l_enhanced = _enhance_luminance(l_channel, preset_name)
 
     lab_enhanced = cv2.merge([l_enhanced, a_channel, b_channel])
     return cv2.cvtColor(lab_enhanced, cv2.COLOR_LAB2BGR)
@@ -194,6 +259,7 @@ def optimize_for_llm(
     image: np.ndarray,
     max_width: int = DEFAULT_MAX_WIDTH,
     jpeg_quality: int = DEFAULT_JPEG_QUALITY,
+    preset: str = PRESET_BALANCED,
 ) -> dict:
     """
     Pipeline tổng hợp: nhận ảnh từ page_deskew.py, trả ra dict sẵn sàng gửi API.
@@ -202,9 +268,14 @@ def optimize_for_llm(
         1. Đo kích thước JPEG gốc chuẩn (Q=95) trước khi xử lý để so sánh công bằng
         2. Downscale về max_width (mặc định 520px — thu nhỏ cả ảnh 1280px lẫn 640px)
         3. Tăng cường đọc chữ: làm đều sáng + CLAHE + Unsharp Mask nhẹ
+           (hoặc pipeline "high_accuracy" khi đọc chữ viết tay cần chính xác cao)
         4. Nén JPEG ở mức jpeg_quality
         5. Ước tính token theo diện tích pixel (width × height) / 750
+
+    Preset mặc định "balanced" giữ nguyên 100% mặc định 520px / Q70 cho tương thích cũ.
     """
+    preset_name = _normalize_preset(preset)
+
     # Kích thước JPEG gốc (Q=95) trước khi tối ưu để so sánh công bằng JPEG vs JPEG
     orig_jpeg_bytes = encode_jpeg(image, quality=95)
     original_size_kb = len(orig_jpeg_bytes) / 1024.0
@@ -215,7 +286,7 @@ def optimize_for_llm(
     img = downscale(image, max_width)
 
     # Bước 2: Làm đều sáng + tăng tương phản + làm sắc nét chữ
-    img = enhance_contrast(img)
+    img = enhance_contrast(img, preset=preset_name)
 
     # Bước 3: Nén JPEG
     image_bytes = encode_jpeg(img, jpeg_quality)

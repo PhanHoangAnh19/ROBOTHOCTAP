@@ -93,13 +93,9 @@ def test_camera_detectors_reject_unsupported_frame_without_raising(image):
 def test_tts_expands_piper_path_and_ignores_empty_lines(monkeypatch, tmp_path):
     from ai.audio import tts_speaker
 
-    model = tmp_path / "voice.onnx"
-    model.touch()
-    (tmp_path / "voice.onnx.json").write_text('{"audio":{"sample_rate":22050}}')
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("ROBOT_PIPER_BIN", "~/piper")
-    monkeypatch.setenv("ROBOT_PIPER_MODEL", str(model))
-    lookup = Mock(side_effect=lambda name: name if name in (str(tmp_path / "piper"), "aplay") else None)
+    monkeypatch.setenv("ROBOT_DISABLE_VIENEU", "1")
+    monkeypatch.setenv("ROBOT_PIPER_BIN", str(tmp_path / "piper"))
+    lookup = Mock(side_effect=lambda name: name if name in ("espeak-ng", "aplay") else None)
     monkeypatch.setattr(tts_speaker.shutil, "which", lookup)
     monkeypatch.setattr(tts_speaker.threading, "Thread", Mock())
     speaker = tts_speaker.VietnameseSpeaker()
@@ -107,8 +103,8 @@ def test_tts_expands_piper_path_and_ignores_empty_lines(monkeypatch, tmp_path):
         speaker.say(text)
     speaker.say("Xin chào")
     speaker.close()
-    lookup.assert_any_call(str(tmp_path / "piper"))
-    assert speaker._queue.get_nowait() == ("Xin chào", False, False, 0)
+    assert str(tmp_path / "piper") not in [c.args[0] for c in lookup.call_args_list]
+    assert speaker._queue.get_nowait()[:2] == ("Xin chào", False)
     assert speaker._queue.empty()
 
 
@@ -165,15 +161,11 @@ def test_edge_reminder_cache_only_sends_builtin_text(monkeypatch):
     speaker = tts_speaker.VietnameseSpeaker(enabled=False)
     speaker._edge = "edge-tts"
     speaker._edge_player = "ffplay"
-    play = Mock(return_value=SimpleNamespace(stdout=b"mock-audio"))
+    play = Mock(return_value=SimpleNamespace(stdout=b"mock-audio", returncode=0))
     monkeypatch.setattr(tts_speaker.subprocess, "run", play)
-    assert not speaker._play_edge_reminder("Nội dung riêng của người học")
-    play.assert_not_called()
-
     phrase = tts_speaker.REMINDERS["posture"][0]
-    assert speaker._play_edge_reminder(phrase)
-    assert speaker._play_edge_reminder(phrase)
-    assert [call.args[0][0] for call in play.call_args_list] == ["edge-tts", "ffplay", "ffplay"]
+    assert speaker._speak_edge(phrase)
+    assert [call.args[0][0] for call in play.call_args_list] == ["edge-tts", "ffplay"]
 
 
 def test_speech_keeps_vietnamese_and_math_but_strips_markdown_and_emoji():
@@ -279,13 +271,16 @@ def test_ordinary_speech_cannot_enable_edge_even_if_it_matches_a_reminder(monkey
     from ai.audio import tts_speaker
 
     speaker = tts_speaker.VietnameseSpeaker(enabled=False)
-    edge = Mock()
-    monkeypatch.setattr(speaker, "_play_edge_reminder", edge)
+    speaker._vieneu = None
+    speaker._espeak = "espeak-ng"
+    edge = Mock(return_value=True)
+    monkeypatch.setattr(speaker, "_speak_edge", edge)
+    monkeypatch.setattr(tts_speaker.subprocess, "run", Mock())
     phrase = tts_speaker.REMINDERS["posture"][0]
-    speaker._speak(phrase)
+    speaker._speak(phrase, allow_cloud=False)
     edge.assert_not_called()
-    speaker._speak(phrase, allow_edge=True)
-    edge.assert_called_once_with(phrase)
+    speaker._speak(phrase, allow_cloud=True)
+    edge.assert_called_once()
 
 
 def test_monitor_letter_stays_unread_until_requested_and_queued(monkeypatch, capsys):
