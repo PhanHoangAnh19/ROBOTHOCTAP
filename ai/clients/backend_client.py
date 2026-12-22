@@ -86,6 +86,9 @@ class BackendEventPublisher:
             or (f"{self.base_url}/api/v1/parent-reports" if parent_api_enabled else None)
         )
         self.send_cooldown = send_cooldown
+        # Phụ huynh chọn KHÔNG theo dõi trên điện thoại (ui/parent_link.py): robot chưa ghép thì
+        # không gửi sự kiện, log câu hỏi hay báo cáo nào lên backend. Ghép xong (có token) gửi bình thường.
+        self.local_only = False
         # Tách bộ đếm thời gian gửi theo từng khóa sự kiện riêng để Tư thế & Tập trung không chặn nhau
         self.last_sent_by_key: dict[str, float] = {}
         self.pair_code = os.environ.get("ROBOT_PAIR_CODE", "").strip()
@@ -431,6 +434,8 @@ class BackendEventPublisher:
 
     def send_parent_report(self, report_dict: dict, summary_text: str) -> bool:
         """Send a short text-only summary to current BE; optionally also post structured data."""
+        if self.sending_blocked:
+            return False
         report = report_dict if isinstance(report_dict, dict) else {}
         safe = self._safe_parent_report(report, summary_text)
         summary = safe["summary_text"]
@@ -465,8 +470,15 @@ class BackendEventPublisher:
                 pass
         return event_ok or structured_ok
 
+    @property
+    def sending_blocked(self) -> bool:
+        """True khi phụ huynh chọn không theo dõi và robot chưa được ghép: không gửi dữ liệu nào."""
+        return bool(self.local_only) and not self.robot_token
+
     def _post_event(self, event_type: str, detail_msg: str, cooldown_key: str = None) -> bool:
         """Gửi 1 sự kiện đơn lẻ sang Backend với bộ chống lặp riêng theo từng loại lỗi."""
+        if self.sending_blocked:
+            return False
         key = cooldown_key or event_type
         now = time.time()
         last_t = self.last_sent_by_key.get(key, 0.0)
@@ -551,6 +563,8 @@ class BackendEventPublisher:
         đặt `extra="forbid"` và chưa có trường này — gửi sớm sẽ bị 422 và mất log im lặng.
         Nếu BE vẫn trả 422 thì tự gửi lại 1 lần KHÔNG kèm `session_id` để không mất lượt.
         """
+        if self.sending_blocked:
+            return False
         payload = {
             "mode": mode,
             "question": str(question or "")[:2000],
