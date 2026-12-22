@@ -97,3 +97,15 @@ def test_loi_khuyen_suc_khoe_nhe_va_nhip_hoc_nghi():
     assert "nhìn ra xa" in p and "20 giây" in p
     assert "25 phút" in p and "nghỉ 3 phút" in p
     assert "ngủ đủ giấc" in p
+
+
+def test_prompt_never_confirms_wrong_claims():
+    """Bé nói sai (vd "2026 là con dê đúng không") thì không được khen "chính xác"."""
+    p = SOCRATIC_SYSTEM_PROMPT
+    assert "KHEN ĐÚNG CHỖ" in p
+    assert "tự kiểm tra thật kỹ" in p
+    assert 'TUYỆT ĐỐI KHÔNG nói "đúng rồi", "chính xác"' in p
+    assert "Chưa đúng rồi con ơi" in p
+    # Model nhẹ hay nhớ nhầm con giáp (từng nói 2027 là Mão): prompt giữ bảng đúng.
+    assert "2026 Bính Ngọ (Ngựa)" in p and "2027 Đinh Mùi (Dê)" in p
+    assert "2023 Quý Mão (Mèo)" in p and "2028 Mậu Thân (Khỉ)" in p
