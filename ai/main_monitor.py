@@ -63,6 +63,7 @@ try:
     from ai.utils.family_letter import FamilyLetterBox
     from ai.feedback.care_policy import BREAK_TEXTS, CareSchedule
     from ai.feedback.parent_report import ParentReportTracker
+    from ai.feedback.thinking_cue import ThinkingCue
     from ai.prompts.teacher_personas import TeacherSessionManager, TEACHER_ORDER, TEACHER_BY_ID
     from ai.prompts.voice_commands import parse_robot_voice_command
     from ai.analyzers.escalation import check_escalation
@@ -94,6 +95,7 @@ except ImportError:
     from utils.family_letter import FamilyLetterBox
     from feedback.care_policy import BREAK_TEXTS, CareSchedule
     from feedback.parent_report import ParentReportTracker
+    from feedback.thinking_cue import ThinkingCue
     from prompts.teacher_personas import TeacherSessionManager, TEACHER_ORDER, TEACHER_BY_ID
     from prompts.voice_commands import parse_robot_voice_command
     from analyzers.escalation import check_escalation
@@ -1039,6 +1041,8 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
     teach_mood_until = 0.0
     face_renderer = RobotFaceRenderer()
     mic_state = {"state": "idle", "changed_at": 0.0, "last_error": ""}
+    # Bé nói xong: im lặng, mặt "đang suy nghĩ"; chờ quá vài giây mới nói "Để cô nghĩ chút nha con."
+    thinking_cue = ThinkingCue(env_threshold("ROBOT_THINKING_CUE_SECONDS", 4.0, 1.0, 15.0))
     stt_client = None
     mic_controller = None
 
@@ -1069,16 +1073,16 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                 text, getattr(speaker, "last_spoken_text", "")):
             print("[MIC] Bỏ qua tiếng vọng từ loa.", flush=True)
             return
-        # Give a quick local acknowledgement while the LLM request runs in its
-        # background thread. Never mask D6, care/quiz replies, or control commands.
-        if (not check_escalation(text).get("needs_escalation")
-                and parse_robot_voice_command(text) is None
-                and not care_chat and not teach_back.round_open and not brain_break.round_open):
-            speaker.say("Cô nghe rồi nha con, cô xem liền nhé.",
-                        allow_cloud=False, remember=False)
+        # Không nói "cô nghe rồi" ngay: mặt robot chuyển "đang suy nghĩ" khi LLM chạy; chỉ khi
+        # chờ quá lâu mới nói một câu ngắn. Không áp dụng cho D6, tâm sự/đố vui hay lệnh điều khiển.
+        wants_thinking_cue = (not check_escalation(text).get("needs_escalation")
+                              and parse_robot_voice_command(text) is None
+                              and not care_chat and not teach_back.round_open and not brain_break.round_open)
         mode = _input_mode(text)
         try:
             followup_queue.put_nowait((text.strip(), mode))
+            if wants_thinking_cue:
+                thinking_cue.start(monotonic())
             word_count = len(text.split())
             print(f"[MIC] Đã nhận tiếng nói ({word_count} từ); đang xử lý riêng tư.", flush=True)
         except queue.Full:
@@ -1293,6 +1297,12 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                         (20, max(25, h - 40)), cv2.FONT_HERSHEY_SIMPLEX,
                         0.55, (100, 235, 100), 2)
         visual_now = monotonic()
+        cue_text = thinking_cue.poll(
+            visual_now,
+            waiting=llm_state["busy"] or capture is not None or not followup_queue.empty(),
+            can_speak=speaker.is_idle())
+        if cue_text:
+            speaker.say(cue_text, allow_cloud=False, remember=False)
         care_busy = (capture is not None or llm_state["busy"] or teach_back.round_open
                      or care_chat or brain_break.round_open or not followup_queue.empty() or not speaker.is_idle()
                      or visual_now < max(quiet_after_activity_until, break_until))
