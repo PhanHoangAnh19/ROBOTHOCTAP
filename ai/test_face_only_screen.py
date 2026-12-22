@@ -3,6 +3,8 @@
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from utils.pairing_screen import render_pairing_screen  # noqa: E402
@@ -23,7 +25,7 @@ def test_camera_window_hidden_by_default_in_robot_mode():
 def test_pairing_qr_moves_to_face_screen_when_camera_hidden():
     body = _SOURCE.replace("\r\n", "\n")
     assert "pairing_on_face = isinstance(pairing, dict) and not show_camera" in body
-    assert 'cv2.imshow("Mat Robot", render_pairing_screen(pairing))' in body
+    assert "_show_face_image(render_pairing_screen(pairing))" in body
 
 
 def test_toggle_keys_keep_at_least_one_window():
@@ -67,3 +69,25 @@ def test_robot_stays_silent_while_thinking():
     assert "Cô nghe rồi nha con, cô xem liền nhé." not in _SOURCE
     assert "nghĩ chút" not in _SOURCE and "thinking_cue" not in _SOURCE
     assert '"thinking" if llm_state["busy"]' in _SOURCE
+
+
+@pytest.mark.parametrize("env, pi_auto, camera, expected", [
+    (None, True, "picamera2", True),    # Pi thật: toàn màn hình
+    (None, True, "webcam", False),      # test trên laptop: cửa sổ nhỏ
+    (None, False, "picamera2", False),
+    ("1", True, "webcam", True),
+    ("0", True, "picamera2", False),
+])
+def test_face_window_fullscreen_on_real_pi(monkeypatch, env, pi_auto, camera, expected):
+    import main_monitor
+    if env is None:
+        monkeypatch.delenv("ROBOT_FACE_FULLSCREEN", raising=False)
+    else:
+        monkeypatch.setenv("ROBOT_FACE_FULLSCREEN", env)
+    assert main_monitor._face_fullscreen_enabled(pi_auto, camera) is expected
+
+
+def test_fullscreen_face_uses_robot_screen_size():
+    body = _SOURCE.replace("\r\n", "\n")
+    assert "RobotFaceRenderer(800, 480) if face_fullscreen" in body
+    assert "cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN" in body

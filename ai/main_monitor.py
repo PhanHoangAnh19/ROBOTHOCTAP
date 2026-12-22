@@ -189,6 +189,15 @@ def _center_page_candidate(frame):
     return crop
 
 
+def _face_fullscreen_enabled(pi_auto: bool, camera: str) -> bool:
+    """Mặt robot phủ toàn màn hình trên Pi thật (--pi-auto + Pi Camera); laptop giữ cửa sổ nhỏ.
+    ROBOT_FACE_FULLSCREEN=1/0 để ép bật/tắt."""
+    raw = os.environ.get("ROBOT_FACE_FULLSCREEN", "").strip()
+    if raw in {"0", "1"}:
+        return raw == "1"
+    return bool(pi_auto) and camera == "picamera2"
+
+
 def _hands_free_capture_is_due(*, enabled, gate_enabled, capture_active, llm_busy,
                                care_chat_active, teach_back_active, brain_break_active,
                                pending_followup, speaker_idle, page_stable, page_available,
@@ -1038,7 +1047,18 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
         return False
     teach_mood = ""
     teach_mood_until = 0.0
-    face_renderer = RobotFaceRenderer()
+    # Pi thật: mặt robot (và mã QR ghép) phủ kín màn hình 800x480, không có thanh tiêu đề che mất QR.
+    face_fullscreen = _face_fullscreen_enabled(pi_auto, camera)
+    face_renderer = RobotFaceRenderer(800, 480) if face_fullscreen else RobotFaceRenderer()
+    face_window_ready = [False]
+
+    def _show_face_image(image):
+        if not face_window_ready[0]:
+            cv2.namedWindow("Mat Robot", cv2.WINDOW_NORMAL)
+            if face_fullscreen:
+                cv2.setWindowProperty("Mat Robot", cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
+            face_window_ready[0] = True
+        cv2.imshow("Mat Robot", image)
     mic_state = {"state": "idle", "changed_at": 0.0, "last_error": ""}
     stt_client = None
     mic_controller = None
@@ -1377,9 +1397,9 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                     teach_mood if visual_now < teach_mood_until else
                     "letter" if letter_box.pending_is_remote or visual_now < letter_visible_until else "idle")
             if pairing_on_face:
-                cv2.imshow("Mat Robot", render_pairing_screen(pairing))
+                _show_face_image(render_pairing_screen(pairing))
             else:
-                cv2.imshow("Mat Robot", face_renderer.render(
+                _show_face_image(face_renderer.render(
                     mood=mood, now=visual_now, snooze_seconds=quiet_remaining,
                     visual_nudge=visual_nudge,
                     teacher_name=teacher_profile["teacher_name"],
@@ -1438,6 +1458,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             show_face = not show_face
             if not show_face:
                 cv2.destroyWindow("Mat Robot")
+                face_window_ready[0] = False
                 show_camera = True  # luôn giữ ít nhất một cửa sổ để còn nhận phím
         elif key == ord('w'):
             show_camera = not show_camera
