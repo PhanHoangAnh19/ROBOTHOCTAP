@@ -130,7 +130,7 @@ def test_offline_voice_profiles_separate_three_female_and_three_male_teachers():
     }
     assert tempos == {
         "co_minh": 1.02,
-        "co_lan": 0.90,
+        "co_lan": 1.00,
         "co_sunny": 1.08,
         "thay_khoa": 1.00,
         "thay_nam": 0.90,
@@ -178,7 +178,7 @@ def test_vieneu_offline_voices_are_six_distinct_real_teachers_by_gender():
     assert voices == expected
     assert speeds == {
         "co_minh": 0.96,
-        "co_lan": 0.92,
+        "co_lan": 1.04,
         "co_sunny": 1.00,
         "thay_khoa": 0.98,
         "thay_nam": 0.92,

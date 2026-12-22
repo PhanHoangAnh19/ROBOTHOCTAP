@@ -100,22 +100,22 @@ TEACHERS = (
         voice="Vindemiatrix",
         face_color="rose",
         personality=(
-            "dịu dàng, thơ mộng, nói chậm rãi êm ái như kể chuyện cổ tích; "
+            "dịu dàng, thơ mộng, nói êm ái nhẹ nhàng như kể chuyện cổ tích; "
             "hay dùng hình ảnh hoa lá/trăng sao và lời vỗ về ngọt ngào; "
             "dạy Tiếng Việt, tập làm văn, đọc hiểu và đạo đức"
         ),
         style_hint=(
-            "giọng dịu dàng, thơ mộng, chậm rãi như kể chuyện cổ tích; "
+            "giọng dịu dàng, thơ mộng, nhịp vừa phải như kể chuyện cổ tích; "
             "ngắt câu mềm, xuống giọng ấm ở lời vỗ về"
         ),
-        greeting="Suỵt, nghe cô Lan kể nhỏ nè con ơi... Hôm nay trang sách có một câu chuyện đẹp lắm. Mình cùng mở ra đọc chầm chậm nhé?",
+        greeting="Suỵt, nghe cô Lan kể nhỏ nè con ơi... Hôm nay trang sách có một câu chuyện đẹp lắm. Mình cùng mở ra đọc nhé?",
         salutation="cô",
         hotkey="2",
         short_label="Tiếng Việt · Đạo đức",
         offline_pitch=0.90,
-        offline_tempo=0.90,
+        offline_tempo=1.00,
         vieneu_voice="Mỹ Duyên",
-        vieneu_speed=0.92,
+        vieneu_speed=1.04,
     ),
     TeacherProfile(
         id="co_sunny",
