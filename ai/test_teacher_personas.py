@@ -178,7 +178,7 @@ def test_vieneu_offline_voices_are_six_distinct_real_teachers_by_gender():
     assert voices == expected
     assert speeds == {
         "co_minh": 0.96,
-        "co_lan": 1.04,
+        "co_lan": 1.20,
         "co_sunny": 1.00,
         "thay_khoa": 0.98,
         "thay_nam": 0.92,

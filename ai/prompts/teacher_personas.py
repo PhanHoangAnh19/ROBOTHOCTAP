@@ -115,7 +115,7 @@ TEACHERS = (
         offline_pitch=0.90,
         offline_tempo=1.00,
         vieneu_voice="Mỹ Duyên",
-        vieneu_speed=1.04,
+        vieneu_speed=1.20,
     ),
     TeacherProfile(
         id="co_sunny",
