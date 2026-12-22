@@ -159,6 +159,36 @@ def is_repeat_request(text):
     }
 
 
+_SELF_CO = re.compile(r"(?<!\w)(cô|Cô)(?!\w)")
+_NEXT_WORD = re.compile(r"\s+(\w+)")
+# Câu trò "Bé làm thầy": đổi máy móc sẽ thành "con làm thầy, thầy làm trò".
+_TEACH_BACK_SWAPS = (("cô làm trò", "thầy làm học trò"), ("Cô làm trò", "Thầy làm học trò"))
+
+
+def adapt_salutation(text, salutation):
+    """Đổi "cô" robot tự xưng thành "thầy" khi đang dùng giọng thầy.
+
+    Các câu cố định (xác nhận đã nghe, nhắc tư thế, nghỉ, đố vui, thư ba mẹ...) viết sẵn
+    với "cô"; câu trả lời của LLM đã xưng đúng theo prompt nên không có "cô" tự xưng.
+    Giữ nguyên "Cô"/"cô" đứng trước tên riêng (vd "Cô Lan", "cô Minh"): đó là giáo viên khác.
+    """
+    if salutation != "thầy" or not isinstance(text, str):
+        return text
+    text = unicodedata.normalize("NFC", text)
+    if "ô" not in text.casefold():
+        return text
+    for old, new in _TEACH_BACK_SWAPS:
+        text = text.replace(old, new)
+
+    def _swap(match):
+        following = _NEXT_WORD.match(text, match.end())
+        if following and following.group(1)[0].isupper():
+            return match.group(0)
+        return "Thầy" if match.group(0)[0] == "C" else "thầy"
+
+    return _SELF_CO.sub(_swap, text)
+
+
 class VietnameseSpeaker:
     def __init__(self, enabled=True):
         self._queue = queue.Queue(maxsize=4)
@@ -276,6 +306,9 @@ class VietnameseSpeaker:
             return False
         if not self._ready or self._stop.is_set():
             return False
+        with getattr(self, "_voice_profile_lock", threading.RLock()):
+            salutation = getattr(self, "_voice_salutation", "cô")
+        text = adapt_salutation(text, salutation)
         try:
             with self._repeat_lock:
                 generation = self._repeat_generation if remember else -1
