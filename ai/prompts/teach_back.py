@@ -169,7 +169,7 @@ class TeachBackGame:
             return {
                 "caught": False,
                 "mood": "thinking",
-                "reply": "Mình chưa mở ván mới nè, con bấm bắt đầu trước rồi cô làm bài cho con bắt lỗi nha! Con sẵn sàng chưa nè?",
+                "reply": "Mình chưa mở ván mới nè, con nói \"con làm thầy\" là cô làm bài cho con bắt lỗi nha! Con sẵn sàng chưa nè?",
                 "done": True,
                 "reason": "no_round",
             }

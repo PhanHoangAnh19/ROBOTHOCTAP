@@ -322,7 +322,7 @@ def test_followup_instruction_giu_nguyen_khong_anh_moi():
     p = llm_client.FOLLOWUP_INSTRUCTION
     assert "KHÔNG có ảnh mới" in p
     # Giữ câu khóa test cũ nhưng không bắt buộc bàn phím trên Pi 5.
-    assert "c để chụp lại" in p
+    assert "bé không cần bấm gì" in p
     assert "đưa trang vào khung" in p
     assert "tự chụp lại" in p
     assert 'Luôn xưng "cô"' in p

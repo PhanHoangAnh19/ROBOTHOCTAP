@@ -290,3 +290,11 @@ def test_cac_cau_deu_xung_co_con_khong_xung_robot_va_hoi_han_be():
         assert any(q in low for q in ("hong", "nè", "chưa", "không")), text
     for text in GREETING_TEXTS:
         assert "hôm nay con" in text.lower() or "con yêu" in text.lower()
+
+
+def test_cau_chao_hoi_hom_nay_hoc_gi_khong_nhac_mon_hay_do_vui():
+    for text in GREETING_TEXTS:
+        low = text.lower()
+        assert "hôm nay con" in low and "học" in low, text
+        for banned in ("toán", "đố vui", "câu đố", "tiếng anh"):
+            assert banned not in low, text

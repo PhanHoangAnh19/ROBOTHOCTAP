@@ -451,7 +451,7 @@ def test_build_prompt_keeps_safety_base_and_persona(teacher, mode):
     for guard in (
         "KHÔNG phải ba mẹ ruột", "KHÔNG phải bác sĩ", "KHÔNG hứa giữ bí mật",
         "KHÔNG hỏi tên thật", "KHÔNG chẩn đoán bệnh", "KHÔNG kê thuốc",
-        "TUYỆT ĐỐI KHÔNG giải hộ", "Từ chối nhẹ nhàng", "chụp lại rõ nét hơn",
+        "TUYỆT ĐỐI KHÔNG giải hộ", "Từ chối nhẹ nhàng", "xem lại rõ nét hơn",
         "chia sẻ với ba mẹ hoặc thầy cô", "gợi đúng MỘT bước nhỏ",
     ):
         assert guard in prompt, f"Thiếu rào an toàn: {guard} ({teacher.id}/{mode})"
@@ -1118,7 +1118,7 @@ def test_thay_prompt_switches_instruction_salutation_to_thay(monkeypatch):
     assert res["status"] == "ok"
     system_text = calls[1]["json"]["systemInstruction"]["parts"][0]["text"]
     assert "KHÔNG có ảnh mới" in system_text
-    assert "c để chụp lại" in system_text
+    assert "bé không cần bấm gì" in system_text
     assert 'xưng "thầy"' in system_text
     assert "như thầy giáo gần gũi" in system_text
     assert "Có cần thầy đọc lại chậm hơn không?" in system_text
@@ -1143,7 +1143,7 @@ def test_legacy_default_page_and_followup_instructions_unchanged():
     # Không truyền gì mới → lời hướng dẫn cũ giữ nguyên 100%.
     assert 'Luôn xưng "cô"' in FOLLOWUP_INSTRUCTION
     assert 'luôn xưng "cô"' in PAGE_INSTRUCTION
-    assert "c để chụp lại" in FOLLOWUP_INSTRUCTION
+    assert "bé không cần bấm gì" in FOLLOWUP_INSTRUCTION
     assert llm_client._instruction_for_salutation(PAGE_INSTRUCTION, "cô") == PAGE_INSTRUCTION
     assert llm_client._instruction_for_salutation(PAGE_INSTRUCTION, "thầy") == \
         PAGE_INSTRUCTION.replace("cô", "thầy")
@@ -1215,3 +1215,11 @@ def test_tts_speaker_accepts_vieneu_fields_and_rejects_empty_voice():
         "Sulafat", "", False, "cô", vieneu_voice="", vieneu_speed=9.9) is True
     assert speaker._vieneu_voice == "Trúc Ly"
     assert speaker._vieneu_speed == pytest.approx(1.0)
+
+
+def test_moi_thay_co_hoi_hom_nay_hoc_gi_khi_be_chua_noi_bai():
+    for teacher_id in TEACHER_ORDER:
+        prompt = build_teacher_system_prompt(teacher_id)
+        assert "Hôm nay con học gì nè?" in prompt
+        assert "KHÔNG gợi ý hay liệt kê môn" in prompt
+        assert "KHÔNG rủ chơi đố vui" in prompt

@@ -28,7 +28,7 @@ CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 AI_DIR = os.path.dirname(CURRENT_DIR)
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 OFFLINE_ANSWER = "[Chế độ Offline] Cô chưa kết nối được AI, con thử lại sau nhé."
-ERROR_ANSWER = "[Lỗi kết nối] Cô chưa nhận được câu trả lời, con chụp lại sau một chút nhé."
+ERROR_ANSWER = "[Lỗi kết nối] Cô chưa nhận được câu trả lời, con hỏi lại cô sau một chút nhé."
 MAX_RETRIES = 1
 # Tắt "suy nghĩ" (thinkingBudget=0) cho Gemini 2.5/3.5 để trả lời hội thoại trẻ nhanh (<1s).
 # Model cũ/không hỗ trợ field này sẽ trả HTTP 400 → tự gọi lại ngay không kèm thinkingConfig.
@@ -56,7 +56,7 @@ PAGE_INSTRUCTION = (
     "vừa đọc được để bé xác nhận đúng bài, rồi chỉ gợi ý bước đầu, không giải hết hộ bé. "
     "Không đoán hay bịa chữ, số khi mờ; chỗ đã gạch xóa/nháp không tính là đề chính; "
     "nếu chữ không đọc được, nói rõ phần nào chưa đọc được và nhờ bé đưa trang gần hơn "
-    "hoặc chụp lại. Giọng nói với bé: luôn xưng \"cô\" và gọi \"con\", ấm áp, dễ thương, "
+    "và giữ yên để cô tự nhìn lại. Giọng nói với bé: luôn xưng \"cô\" và gọi \"con\", ấm áp, dễ thương, "
     "có cảm xúc như cô giáo gần gũi (\"Con ơi...\", \"À ha, cô thấy rồi nè!\", "
     "\"Giỏi quá trời luôn!\"). Mỗi lượt chỉ 2–3 câu ngắn (khoảng 45–60 từ), chỉ gợi đúng "
     "1 bước nhỏ thật dễ nhớ; cuối lượt hỏi han bé như \"Con hiểu chỗ này chưa nè?\", "
@@ -72,7 +72,10 @@ FOLLOWUP_INSTRUCTION = (
     "1 bước nhỏ, cuối lượt hỏi han bé như \"Con hiểu chưa nè?\", \"Con nghe rõ hong?\", "
     "\"Có cần cô đọc lại chậm hơn không?\". Nếu câu hỏi bắt buộc phải nhìn lại trang "
     "mà ngữ cảnh chưa đủ, nhờ bé đưa trang vào khung để cô tự chụp lại khi trang đứng yên "
-    "(trên laptop có thể bấm c để chụp lại ngay)."
+    "(robot tự chụp, bé không cần bấm gì). "
+    "QUAN TRỌNG: nếu trong phiên bé CHƯA nói hôm nay học bài gì (bé chỉ chào, \"dạ\", "
+    "\"con sẵn sàng rồi\"...), CHỈ hỏi \"Hôm nay con học gì nè?\"; tuyệt đối không nhắc "
+    "tên môn học nào và không nhắc câu đố, đố vui hay trò chơi."
 )
 
 

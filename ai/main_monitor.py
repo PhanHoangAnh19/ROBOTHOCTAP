@@ -63,7 +63,6 @@ try:
     from ai.utils.family_letter import FamilyLetterBox
     from ai.feedback.care_policy import BREAK_TEXTS, CareSchedule
     from ai.feedback.parent_report import ParentReportTracker
-    from ai.feedback.thinking_cue import ThinkingCue
     from ai.prompts.teacher_personas import TeacherSessionManager, TEACHER_ORDER, TEACHER_BY_ID
     from ai.prompts.voice_commands import parse_robot_voice_command
     from ai.analyzers.escalation import check_escalation
@@ -73,7 +72,7 @@ try:
     from ai.clients.llm_client import PageTutorClient
     from ai.prompts.llm_socratic import SOCRATIC_SYSTEM_PROMPT
     from ai.utils.image_optimizer import optimize_for_llm
-    from ai.utils.pairing_screen import draw_pairing_overlay
+    from ai.utils.pairing_screen import draw_pairing_overlay, render_pairing_screen
     from ai.utils.pi_camera import PiCameraCapture
     from ai.utils.page_signature import page_signature, pages_differ
     from ai.utils.session_gate import can_accept_followup, format_latency
@@ -95,7 +94,6 @@ except ImportError:
     from utils.family_letter import FamilyLetterBox
     from feedback.care_policy import BREAK_TEXTS, CareSchedule
     from feedback.parent_report import ParentReportTracker
-    from feedback.thinking_cue import ThinkingCue
     from prompts.teacher_personas import TeacherSessionManager, TEACHER_ORDER, TEACHER_BY_ID
     from prompts.voice_commands import parse_robot_voice_command
     from analyzers.escalation import check_escalation
@@ -105,7 +103,7 @@ except ImportError:
     from clients.llm_client import PageTutorClient
     from prompts.llm_socratic import SOCRATIC_SYSTEM_PROMPT
     from utils.image_optimizer import optimize_for_llm
-    from utils.pairing_screen import draw_pairing_overlay
+    from utils.pairing_screen import draw_pairing_overlay, render_pairing_screen
     from utils.pi_camera import PiCameraCapture
     from utils.page_signature import page_signature, pages_differ
     from utils.session_gate import can_accept_followup, format_latency
@@ -681,7 +679,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             if suggested:
                 handoff = (
                     f"Môn này hợp với {suggested.name} hơn nè. "
-                    f"Con bấm phím {suggested.hotkey} nếu muốn học cùng {suggested.name} nhé."
+                    f"Con muốn học cùng {suggested.name} thì cứ nói với cô nha."
                 )
         if handoff:
             print(handoff)
@@ -781,6 +779,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
         else:
             print("   - [Q10] Chế độ mặc định 0 byte ảnh ghi ra đĩa (thêm --save-samples nếu cần lưu mẫu)")
     print("   - Phím 'f': Mở/tắt mặt robot.")
+    print("   - Phím 'w': Mở/ẩn cửa sổ camera (chế độ robot mặc định ẩn, chỉ hiện mặt robot).")
     print("   - Phím 'l': Nghe thư ba mẹ trên loa.")
     print("   - Phím 'p': Nghe cô đọc lại câu vừa phát.")
     if mic_enabled or mic_auto:
@@ -1041,8 +1040,6 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
     teach_mood_until = 0.0
     face_renderer = RobotFaceRenderer()
     mic_state = {"state": "idle", "changed_at": 0.0, "last_error": ""}
-    # Bé nói xong: im lặng, mặt "đang suy nghĩ"; chờ quá vài giây mới nói "Để cô nghĩ chút nha con."
-    thinking_cue = ThinkingCue(env_threshold("ROBOT_THINKING_CUE_SECONDS", 4.0, 1.0, 15.0))
     stt_client = None
     mic_controller = None
 
@@ -1073,16 +1070,10 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                 text, getattr(speaker, "last_spoken_text", "")):
             print("[MIC] Bỏ qua tiếng vọng từ loa.", flush=True)
             return
-        # Không nói "cô nghe rồi" ngay: mặt robot chuyển "đang suy nghĩ" khi LLM chạy; chỉ khi
-        # chờ quá lâu mới nói một câu ngắn. Không áp dụng cho D6, tâm sự/đố vui hay lệnh điều khiển.
-        wants_thinking_cue = (not check_escalation(text).get("needs_escalation")
-                              and parse_robot_voice_command(text) is None
-                              and not care_chat and not teach_back.round_open and not brain_break.round_open)
+        # Không nói "cô nghe rồi": robot im lặng, mặt chuyển "đang suy nghĩ" khi LLM chạy.
         mode = _input_mode(text)
         try:
             followup_queue.put_nowait((text.strip(), mode))
-            if wants_thinking_cue:
-                thinking_cue.start(monotonic())
             word_count = len(text.split())
             print(f"[MIC] Đã nhận tiếng nói ({word_count} từ); đang xử lý riêng tư.", flush=True)
         except queue.Full:
@@ -1137,6 +1128,9 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             print(f"🎙️ Không khởi tạo được mic/STT: {type(error).__name__}.")
 
     show_face = bool(pi_auto)
+    # Chế độ robot: màn hình chỉ hiện mặt robot; cửa sổ camera + cảnh báo chỉ để dev xem (phím 'w'
+    # hoặc ROBOT_SHOW_CAMERA=1). Camera vẫn chạy bình thường, chỉ không hiện lên màn hình.
+    show_camera = (not pi_auto) or os.environ.get("ROBOT_SHOW_CAMERA", "").strip() == "1"
     show_xray = False
     xray_source = xray_result = None
     next_face_frame = 0.0
@@ -1297,12 +1291,6 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                         (20, max(25, h - 40)), cv2.FONT_HERSHEY_SIMPLEX,
                         0.55, (100, 235, 100), 2)
         visual_now = monotonic()
-        cue_text = thinking_cue.poll(
-            visual_now,
-            waiting=llm_state["busy"] or capture is not None or not followup_queue.empty(),
-            can_speak=speaker.is_idle())
-        if cue_text:
-            speaker.say(cue_text, allow_cloud=False, remember=False)
         care_busy = (capture is not None or llm_state["busy"] or teach_back.round_open
                      or care_chat or brain_break.round_open or not followup_queue.empty() or not speaker.is_idle()
                      or visual_now < max(quiet_after_activity_until, break_until))
@@ -1376,6 +1364,9 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                 and followup_queue.empty() and speaker.is_idle()):
             _speak_pending_letter()
         _draw_monitor_alerts(frame, alerts, visual_now)
+        pairing = getattr(publisher, "pairing_screen", None)
+        # Camera ẩn thì mã QR ghép robot hiện toàn màn hình mặt robot thay cho khuôn mặt.
+        pairing_on_face = isinstance(pairing, dict) and not show_camera
         if show_face and visual_now >= next_face_frame:
             visual_nudge = any(expiry > visual_now for _, expiry in alerts.values())
             mood = ("listening" if mic_state["state"] == "listening" else
@@ -1385,18 +1376,21 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                     "nudge" if visual_nudge else
                     teach_mood if visual_now < teach_mood_until else
                     "letter" if letter_box.pending_is_remote or visual_now < letter_visible_until else "idle")
-            cv2.imshow("Mat Robot", face_renderer.render(
-                mood=mood, now=visual_now, snooze_seconds=quiet_remaining,
-                visual_nudge=visual_nudge,
-                teacher_name=teacher_profile["teacher_name"],
-                theme=teacher_profile["face_color"],
-                bilingual=teacher_profile["effective_bilingual"],
-            ))
+            if pairing_on_face:
+                cv2.imshow("Mat Robot", render_pairing_screen(pairing))
+            else:
+                cv2.imshow("Mat Robot", face_renderer.render(
+                    mood=mood, now=visual_now, snooze_seconds=quiet_remaining,
+                    visual_nudge=visual_nudge,
+                    teacher_name=teacher_profile["teacher_name"],
+                    theme=teacher_profile["face_color"],
+                    bilingual=teacher_profile["effective_bilingual"],
+                ))
             next_face_frame = visual_now + 1.0 / 6.0
-        pairing = getattr(publisher, "pairing_screen", None)
-        if isinstance(pairing, dict):
-            draw_pairing_overlay(frame, pairing)
-        cv2.imshow("Robot Hoc Tap - Monitor", frame)
+        if show_camera:
+            if isinstance(pairing, dict):
+                draw_pairing_overlay(frame, pairing)
+            cv2.imshow("Robot Hoc Tap - Monitor", frame)
         key = cv2.waitKey(1) & 0xFF
         if key == ord('q'):
             break
@@ -1444,6 +1438,15 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             show_face = not show_face
             if not show_face:
                 cv2.destroyWindow("Mat Robot")
+                show_camera = True  # luôn giữ ít nhất một cửa sổ để còn nhận phím
+        elif key == ord('w'):
+            show_camera = not show_camera
+            if not show_camera:
+                try:
+                    cv2.destroyWindow("Robot Hoc Tap - Monitor")
+                except cv2.error:
+                    pass
+                show_face = True
         elif enable_gate and key == ord('x'):
             show_xray = not show_xray
             if show_xray:
@@ -1657,7 +1660,8 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             capture_result = last_gate_res = result
             last_captured_target = candidate.copy()
             last_capture_is_page = True
-            _show_gate_subwindow(privacy_gate, last_captured_target, result, subwin_moved)
+            if show_camera:
+                _show_gate_subwindow(privacy_gate, last_captured_target, result, subwin_moved)
             xray_source, xray_result = last_captured_target, result
             if show_xray:
                 cv2.imshow("Privacy X-Ray", render_privacy_xray(

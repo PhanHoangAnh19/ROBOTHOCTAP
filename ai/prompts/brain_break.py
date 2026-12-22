@@ -263,7 +263,7 @@ class BrainBreakGame:
             return {
                 "correct": False,
                 "mood": "break",
-                "reply": "Mình chưa mở câu đố nào hết nè, con bấm mở câu mới trước rồi cô đố con nha! Con sẵn sàng chưa nè?",
+                "reply": "Mình chưa mở câu đố nào hết nè, con nói \"đố vui\" là cô đố con liền nha! Con sẵn sàng chưa nè?",
                 "done": True,
                 "reason": "no_round",
             }
@@ -293,7 +293,7 @@ class BrainBreakGame:
             return {
                 "correct": False,
                 "mood": "break",
-                "reply": "Không có câu đố nào đang mở hết á, con bấm mở câu mới rồi cô đố con nha!",
+                "reply": "Không có câu đố nào đang mở hết á, con nói \"đố vui\" là cô đố con nha!",
                 "done": True,
                 "reason": "no_round",
             }

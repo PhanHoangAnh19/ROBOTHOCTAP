@@ -52,7 +52,7 @@ def test_giu_nguyen_phuong_phap_socratic_va_do_tin_cay():
     p = SOCRATIC_SYSTEM_PROMPT
     assert "KHÔNG giải hộ hay đưa ra đáp án cuối cùng" in p
     assert "gợi mở (Socratic)" in p
-    assert "chụp lại rõ nét hơn" in p
+    assert "xem lại rõ nét hơn" in p
     assert "Từ chối nhẹ nhàng" in p
     assert "chia sẻ với ba mẹ hoặc thầy cô" in p
 
@@ -109,3 +109,10 @@ def test_prompt_never_confirms_wrong_claims():
     # Model nhẹ hay nhớ nhầm con giáp (từng nói 2027 là Mão): prompt giữ bảng đúng.
     assert "2026 Bính Ngọ (Ngựa)" in p and "2027 Đinh Mùi (Dê)" in p
     assert "2023 Quý Mão (Mèo)" in p and "2028 Mậu Thân (Khỉ)" in p
+
+
+def test_mo_dau_hoi_hom_nay_hoc_gi_khong_tu_chon_mon_hay_do_vui():
+    p = SOCRATIC_SYSTEM_PROMPT
+    assert '"Hôm nay con học gì nè?"' in p
+    assert "KHÔNG tự chọn môn" in p
+    assert "KHÔNG rủ chơi đố vui" in p

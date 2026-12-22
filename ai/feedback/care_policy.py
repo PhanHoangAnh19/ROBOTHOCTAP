@@ -45,9 +45,9 @@ DEFAULT_MIN_GAP_SECONDS = 600.0   # 10 phút giữa 2 lời chăm sóc
 
 GREETING_TEXTS = (
     "Con yêu ơi, cô chào con nhé! Hôm nay con thấy thế nào? Uống một ngụm nước "
-    "rồi cô con mình cùng học thật vui nha! Con nghe rõ cô hong?",
-    "Cô chào con yêu! Hôm nay con có chuyện gì vui kể cô nghe với nào. "
-    "Uống ngụm nước cho tỉnh táo rồi mình bắt đầu học nhé! Con sẵn sàng chưa nè?",
+    "rồi kể cô nghe, hôm nay con học gì nè?",
+    "Cô chào con yêu! Uống ngụm nước cho tỉnh táo rồi nói cô nghe, "
+    "hôm nay con có bài gì cần học nè?",
 )
 
 # Câu nhắc nước độc lập (chỉ nói về uống nước, ngắn gọn).

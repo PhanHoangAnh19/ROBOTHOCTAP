@@ -275,7 +275,7 @@ def test_page_instruction_covers_vietnamese_notebook_cases():
 def test_followup_instruction_still_assumes_no_image():
     p = llm_client.FOLLOWUP_INSTRUCTION
     assert "KHÔNG có ảnh mới" in p
-    assert "c để chụp lại" in p
+    assert "bé không cần bấm gì" in p
 
 
 def test_ask_page_sends_upgraded_instruction_in_payload(monkeypatch):
