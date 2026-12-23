@@ -1,3 +1,4 @@
+import cv2
 import numpy as np
 import pytest
 
@@ -88,14 +89,17 @@ def test_raw_preview_does_not_use_page_glare_threshold(gate):
 
 
 @pytest.mark.parametrize("code", ["TOO_DARK", "TOO_BRIGHT", "FACE_DETECTED"])
-def test_monitor_logs_once_and_never_sends_rejected_page(monkeypatch, code):
+@pytest.mark.parametrize("find_edges", [True, False])
+def test_monitor_logs_once_and_never_sends_rejected_page(monkeypatch, code, find_edges):
     from itertools import count
     from types import SimpleNamespace
     from unittest.mock import Mock
 
     from ai import main_monitor as monitor
 
-    image = sharp_page()
+    image = sharp_page() if find_edges else np.full((480, 640, 3), 230, np.uint8)
+    if not find_edges:
+        cv2.putText(image, "35 + 19", (145, 245), cv2.FONT_HERSHEY_SIMPLEX, 2, (20, 20, 20), 5)
     publisher = Mock()
     publisher.fetch_settings.return_value = {
         "posture_bad_threshold_seconds": 10, "reminder_cooldown_seconds": 120,
@@ -115,7 +119,7 @@ def test_monitor_logs_once_and_never_sends_rejected_page(monkeypatch, code):
         "BackendEventPublisher": Mock(return_value=publisher),
         "PageTutorClient": Mock(return_value=tutor),
         "PrivacyGateDetector": Mock(return_value=detector),
-        "_process_page_and_gate": Mock(return_value=(None, image, {"is_stable": True})),
+        "_process_page_and_gate": Mock(return_value=(None, image if find_edges else None, {"is_stable": False})),
         "_show_gate_subwindow": Mock(),
         "optimize_for_llm": Mock(),
     }.items():
@@ -124,7 +128,7 @@ def test_monitor_logs_once_and_never_sends_rejected_page(monkeypatch, code):
     for name, value in {
         "VideoCapture": Mock(return_value=camera),
         "imshow": Mock(),
-        "waitKey": Mock(side_effect=[-1, ord("c"), -1, -1, -1, -1, -1, -1, ord("q")]),
+        "waitKey": Mock(side_effect=[-1, ord("c")] + [-1] * 10 + [ord("q")]),
         "destroyAllWindows": Mock(),
         "imwrite": Mock(side_effect=AssertionError("Default capture must not save images")),
     }.items():
@@ -139,7 +143,20 @@ def test_monitor_logs_once_and_never_sends_rejected_page(monkeypatch, code):
         target(*args)
 
     assert detector.evaluate_image.call_count == 4  # Initial shot plus three retries.
+    camera.set.assert_any_call(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+    camera.set.assert_any_call(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+    if not find_edges:
+        sent_to_gate = detector.evaluate_image.call_args.args[0]
+        assert 0 < sent_to_gate.shape[0] < image.shape[0]
+        assert 0 < sent_to_gate.shape[1] < image.shape[1]
     monitor.optimize_for_llm.assert_not_called()
     tutor.ask_page.assert_not_called()
     publisher.send_llm_log.assert_not_called()
     publisher.send_privacy_block.assert_called_once_with(code, "fixture")
+
+
+def test_center_fallback_rejects_an_empty_wall():
+    from ai.main_monitor import _center_page_candidate
+
+    wall = np.full((480, 640, 3), 230, np.uint8)
+    assert _center_page_candidate(wall) is None

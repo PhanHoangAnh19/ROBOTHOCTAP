@@ -10,6 +10,7 @@ __pycache__/
 !.env.example
 .robot_token
 .robot_identity
+.robot_setup.json
 
 # IDE & API Tools
 .vscode/
@@ -48,5 +49,10 @@ videos/
 *.xlsx
 *.xls
 ~$*
+
+# Private letter configured per device
+/ai/family_letter.txt
+
 # Token / định danh của các robot chạy thử trên một máy (ROBOT_TOKEN_FILE, ROBOT_IDENTITY_FILE)
 ai/robots/
+.venv-pi5/

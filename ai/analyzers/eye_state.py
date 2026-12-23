@@ -72,6 +72,9 @@ class EyeStateFilter:
         Quyết định: True = nhắm, False = mở, None = không biết (mất mặt quá lâu).
         """
         if has_face:
+            if self.last_face_at is not None and now - self.last_face_at > self.grace:
+                self.smooth = None
+                self.drowsy = False
             self.last_face_at = now
             self.no_face_since = None
             self.warned_no_face = False

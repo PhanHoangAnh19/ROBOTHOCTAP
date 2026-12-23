@@ -1,10 +1,12 @@
 import json
+import math
 import os
+import re
 import secrets
 import threading
 import time
 import socket
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import requests
 
@@ -59,15 +61,34 @@ class BackendEventPublisher:
         robot_token: str | None = None,
         base_url: str | None = None,
         auto_claim: bool = True,
+        parent_messages_url: str | None = None,
+        parent_report_url: str | None = None,
     ):
         _load_dotenv()
-        self.base_url = (base_url or os.environ.get("BACKEND_BASE_URL") or "http://127.0.0.1:8000").rstrip("/")
+        self.base_url = (
+            base_url
+            or os.environ.get("BACKEND_URL")
+            or os.environ.get("BACKEND_BASE_URL")
+            or "http://127.0.0.1:8000"
+        ).rstrip("/")
         self.robot_token = robot_token if robot_token is not None else (
             os.environ.get("ROBOT_API_TOKEN", "") or self._read_saved_token())
         self._backend_url = backend_url
         self._llm_log_url = llm_log_url
         self.settings_url = settings_url or f"{self.base_url}/api/v1/settings"
+        parent_api_enabled = os.getenv("ROBOT_PARENT_API", "0") == "1"
+        self.parent_messages_url = (
+            parent_messages_url or os.getenv("ROBOT_PARENT_MESSAGES_URL")
+            or (f"{self.base_url}/api/v1/parent-messages/pending" if parent_api_enabled else None)
+        )
+        self.parent_report_url = (
+            parent_report_url or os.getenv("ROBOT_PARENT_REPORT_URL")
+            or (f"{self.base_url}/api/v1/parent-reports" if parent_api_enabled else None)
+        )
         self.send_cooldown = send_cooldown
+        # Phụ huynh chọn KHÔNG theo dõi trên điện thoại (ui/parent_link.py): robot chưa ghép thì
+        # không gửi sự kiện, log câu hỏi hay báo cáo nào lên backend. Ghép xong (có token) gửi bình thường.
+        self.local_only = False
         # Tách bộ đếm thời gian gửi theo từng khóa sự kiện riêng để Tư thế & Tập trung không chặn nhau
         self.last_sent_by_key: dict[str, float] = {}
         self.pair_code = os.environ.get("ROBOT_PAIR_CODE", "").strip()
@@ -75,7 +96,7 @@ class BackendEventPublisher:
         self.device_secret = self._read_identity()
         # Không đặt ROBOT_PAIR_CODE -> robot tự đăng ký với backend và hiện mã QR ghép trên màn hình
         self.self_register = os.environ.get("ROBOT_SELF_REGISTER", "1") != "0"
-        if auto_claim and not self.robot_token:
+        if auto_claim and not self.robot_token and not os.getenv("PYTEST_CURRENT_TEST"):
             if self.pair_code:
                 threading.Thread(target=self._claim_loop, name="robot-claim", daemon=True).start()
             elif self.self_register:
@@ -321,10 +342,143 @@ class BackendEventPublisher:
         return defaults
 
     def _device_headers(self) -> dict:
-        return {"Authorization": f"Bearer {self.robot_token}"} if self.robot_token else {}
+        token = (
+            self.robot_token
+            or os.getenv("ROBOT_DEVICE_TOKEN")
+            or os.getenv("ROBOT_API_TOKEN")
+            or os.getenv("BACKEND_ACCESS_TOKEN")
+        )
+        return {"Authorization": f"Bearer {token}"} if token else {}
+
+    @staticmethod
+    def _unwrap_items(body):
+        """Accept direct lists and the common `{items:}` / `{data:}` envelopes."""
+        value = body
+        for _ in range(2):
+            if isinstance(value, dict):
+                if isinstance(value.get("items"), list):
+                    return value["items"]
+                value = value.get("data")
+            else:
+                break
+        return value if isinstance(value, list) else []
+
+    def fetch_pending_parent_messages(self) -> list[dict]:
+        """Fetch parent notes using the robot bearer token; missing opt-in/routes are harmless."""
+        url = self.parent_messages_url
+        headers = self._device_headers()
+        if not url or not headers:
+            return []
+        try:
+            response = requests.get(url, headers=headers, timeout=2.0)
+            if response.status_code != 200:
+                return []
+            items = self._unwrap_items(response.json())
+        except Exception:
+            return []
+        return [
+            {key: item.get(key) for key in ("id", "sender_label", "content", "created_at") if key in item}
+            for item in items if isinstance(item, dict) and item.get("id") is not None
+        ]
+
+    def ack_parent_message(self, message_id) -> bool:
+        """Mark a parent message delivered after it has been spoken successfully."""
+        url = self.parent_messages_url
+        headers = self._device_headers()
+        if not url or not headers or message_id is None or str(message_id).strip() == "":
+            return False
+        pending_suffix = "/pending"
+        if url.endswith(pending_suffix):
+            ack_url = f"{url[:-len(pending_suffix)]}/{quote(str(message_id), safe='')}/ack"
+        else:
+            ack_url = f"{url.rstrip('/')}/{quote(str(message_id), safe='')}/ack"
+        try:
+            response = requests.post(ack_url, headers=headers, timeout=2.0)
+            return 200 <= response.status_code < 300
+        except Exception:
+            return False
+
+    @staticmethod
+    def _safe_parent_report(report: dict, summary_text: str) -> dict:
+        """Build an allowlisted aggregate payload; raw child text/images are never copied."""
+        try:
+            from ai.utils.family_letter import clean_letter
+        except ImportError:
+            from utils.family_letter import clean_letter
+
+        count_fields = (
+            "duration_minutes", "posture_alerts", "drowsy_alerts", "distracted_alerts",
+            "water_breaks", "eye_breaks", "study_turns", "pages_read",
+        )
+        safe = {}
+        for field in count_fields:
+            try:
+                value = float(report.get(field, 0) or 0)
+                if not math.isfinite(value):
+                    raise ValueError("non-finite")
+                normalized = round(value, 1) if field == "duration_minutes" else int(value)
+                safe[field] = max(0, min(100000, normalized))
+            except (TypeError, ValueError, OverflowError):
+                safe[field] = 0
+        safe["subjects_studied"] = [
+            text for value in (report.get("subjects_studied") or [])[:12]
+            if isinstance(value, str) and (text := clean_letter(value, 48))
+        ] if isinstance(report.get("subjects_studied") or [], (list, tuple)) else []
+        safe["health_flags"] = [
+            text for value in (report.get("health_flags") or [])[:12]
+            if isinstance(value, str) and (text := re.sub(r"[^a-zA-Z0-9_-]", "", value)[:48])
+        ] if isinstance(report.get("health_flags") or [], (list, tuple)) else []
+        safe["needs_parent_attention"] = bool(report.get("needs_parent_attention"))
+        safe["summary_text"] = clean_letter(summary_text, 400)
+        return safe
+
+    def send_parent_report(self, report_dict: dict, summary_text: str) -> bool:
+        """Send a short text-only summary to current BE; optionally also post structured data."""
+        if self.sending_blocked:
+            return False
+        report = report_dict if isinstance(report_dict, dict) else {}
+        safe = self._safe_parent_report(report, summary_text)
+        summary = safe["summary_text"]
+        if not summary:
+            summary = (
+                f"Báo cáo học tập: {safe['study_turns']} lượt học, "
+                f"{safe['pages_read']} trang vở trong {safe['duration_minutes']} phút."
+            )
+        event_type = "CANH_BAO_SUC_KHOE" if (
+            safe["needs_parent_attention"] or safe["health_flags"]
+            or safe["posture_alerts"] or safe["drowsy_alerts"]
+        ) else "BAO_CAO_HOC_TAP"
+        headers = self._device_headers()
+        event_ok = False
+        try:
+            req_kwargs = {"json": {"event_type": event_type, "detail": summary[:400]}, "timeout": 2.0}
+            if headers:
+                req_kwargs["headers"] = headers
+            response = requests.post(self.backend_url, **req_kwargs)
+            event_ok = 200 <= response.status_code < 300
+        except Exception:
+            pass
+
+        structured_ok = False
+        if self.parent_report_url and headers:
+            try:
+                response = requests.post(
+                    self.parent_report_url, json=safe, headers=headers, timeout=2.0,
+                )
+                structured_ok = 200 <= response.status_code < 300
+            except Exception:
+                pass
+        return event_ok or structured_ok
+
+    @property
+    def sending_blocked(self) -> bool:
+        """True khi phụ huynh chọn không theo dõi và robot chưa được ghép: không gửi dữ liệu nào."""
+        return bool(self.local_only) and not self.robot_token
 
     def _post_event(self, event_type: str, detail_msg: str, cooldown_key: str = None) -> bool:
         """Gửi 1 sự kiện đơn lẻ sang Backend với bộ chống lặp riêng theo từng loại lỗi."""
+        if self.sending_blocked:
+            return False
         key = cooldown_key or event_type
         now = time.time()
         last_t = self.last_sent_by_key.get(key, 0.0)
@@ -336,7 +490,11 @@ class BackendEventPublisher:
             "detail": detail_msg,
         }
         try:
-            res = requests.post(self.backend_url, json=payload, headers=self._device_headers(), timeout=0.5)
+            headers = self._device_headers()
+            req_kwargs = {"json": payload, "timeout": 0.5}
+            if headers:
+                req_kwargs["headers"] = headers
+            res = requests.post(self.backend_url, **req_kwargs)
             if res.status_code == 200:
                 self.last_sent_by_key[key] = now
                 return True
@@ -395,26 +553,43 @@ class BackendEventPublisher:
             cooldown_key=f"GATE:{status_code}",
         )
 
-    def send_llm_log(self, mode: str, question: str, llm_result: dict, latency_ms: int | None) -> bool:
+    def send_llm_log(self, mode: str, question: str, llm_result: dict, latency_ms: int | None,
+                     session_id: str | None = None) -> bool:
         """
         D4/Q8: báo về backend 1 lượt hỏi LLM (câu hỏi, câu trả lời, token, độ trễ chụp→phản hồi).
         Chỉ chữ và số — ảnh trang đã gửi thẳng lên LLM và không bao giờ tới backend.
+
+        Issue #21: `session_id` chỉ được gửi khi bật `ROBOT_SESSION_LOG=1`, vì schema BE hiện
+        đặt `extra="forbid"` và chưa có trường này — gửi sớm sẽ bị 422 và mất log im lặng.
+        Nếu BE vẫn trả 422 thì tự gửi lại 1 lần KHÔNG kèm `session_id` để không mất lượt.
         """
+        if self.sending_blocked:
+            return False
         payload = {
             "mode": mode,
-            "question": question[:2000],
-            "answer": llm_result.get("answer", "")[:4000],
+            "question": str(question or "")[:2000],
+            "answer": str(llm_result.get("answer") or "")[:4000],
             "status": llm_result.get("status", "error"),
             "provider": llm_result.get("provider"),
             "model": llm_result.get("model"),
-            "input_tokens": int(llm_result.get("input_tokens", 0)),
-            "output_tokens": int(llm_result.get("output_tokens", 0)),
-            "image_tokens": int(llm_result.get("image_tokens", 0)),
+            "input_tokens": int(llm_result.get("input_tokens") or 0),
+            "output_tokens": int(llm_result.get("output_tokens") or 0),
+            "image_tokens": int(llm_result.get("image_tokens") or 0),
             "latency_ms": latency_ms,
         }
+        session_enabled = os.getenv("ROBOT_SESSION_LOG", "0") == "1"
+        if session_id and session_enabled:
+            payload["session_id"] = session_id
         try:
-            return requests.post(self.llm_log_url, json=payload, headers=self._device_headers(),
-                                 timeout=2.0).status_code == 200
+            headers = self._device_headers()
+            req_kwargs = {"json": payload, "timeout": 2.0}
+            if headers:
+                req_kwargs["headers"] = headers
+            status = requests.post(self.llm_log_url, **req_kwargs).status_code
+            if status == 422 and "session_id" in payload:
+                payload.pop("session_id", None)
+                status = requests.post(self.llm_log_url, **req_kwargs).status_code
+            return status == 200
         except Exception:
             return False
 
