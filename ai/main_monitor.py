@@ -58,6 +58,11 @@ try:
     from ai.audio import mic_listener as mic_listener_api
     from ai.audio.mic_listener import MicVoiceController, find_mic_backend
     from ai.ui.companion_face import RobotFaceRenderer, render_privacy_xray
+    from ai.ui.parent_link import (
+        CHOICE_NO, CHOICE_YES, NO_SPEECH, QUESTION_SPEECH, RECONNECT_UNAVAILABLE_SPEECH, YES_SPEECH,
+        ParentLinkSetup, add_later_button, hit, is_reconnect_request, later_button, parse_yes_no,
+        question_buttons, render_question_screen,
+    )
     from ai.prompts.teach_back import TeachBackGame
     from ai.prompts.brain_break import BrainBreakGame
     from ai.utils.family_letter import FamilyLetterBox
@@ -89,6 +94,11 @@ except ImportError:
     from audio import mic_listener as mic_listener_api
     from audio.mic_listener import MicVoiceController, find_mic_backend
     from ui.companion_face import RobotFaceRenderer, render_privacy_xray
+    from ui.parent_link import (
+        CHOICE_NO, CHOICE_YES, NO_SPEECH, QUESTION_SPEECH, RECONNECT_UNAVAILABLE_SPEECH, YES_SPEECH,
+        ParentLinkSetup, add_later_button, hit, is_reconnect_request, later_button, parse_yes_no,
+        question_buttons, render_question_screen,
+    )
     from prompts.teach_back import TeachBackGame
     from prompts.brain_break import BrainBreakGame
     from utils.family_letter import FamilyLetterBox
@@ -789,6 +799,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             print("   - [Q10] Chế độ mặc định 0 byte ảnh ghi ra đĩa (thêm --save-samples nếu cần lưu mẫu)")
     print("   - Phím 'f': Mở/tắt mặt robot.")
     print("   - Phím 'w': Mở/ẩn cửa sổ camera (chế độ robot mặc định ẩn, chỉ hiện mặt robot).")
+    print("   - Nói \"kết nối ba mẹ\": hiện lại mã QR ghép robot nếu lúc đầu ba mẹ chọn không theo dõi.")
     print("   - Phím 'l': Nghe thư ba mẹ trên loa.")
     print("   - Phím 'p': Nghe cô đọc lại câu vừa phát.")
     if mic_enabled or mic_auto:
@@ -1051,14 +1062,66 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
     face_fullscreen = _face_fullscreen_enabled(pi_auto, camera)
     face_renderer = RobotFaceRenderer(800, 480) if face_fullscreen else RobotFaceRenderer()
     face_window_ready = [False]
+    # Lần đầu bật (chưa ghép): hỏi phụ huynh có muốn theo dõi trên điện thoại không — chạm nút hoặc nói.
+    parent_link = ParentLinkSetup()
+    # Chế độ robot: chưa ghép với phụ huynh thì không gửi gì lên backend (dữ liệu không gắn với bé nào,
+    # phụ huynh chọn "không" thì càng không được gửi). Ghép xong có token -> gửi bình thường.
+    publisher.local_only = bool(pi_auto)
+    face_clicks: queue.Queue = queue.Queue(maxsize=8)
+    parent_question_spoken = [False]
+
+    def _on_face_click(event, x, y, _flags, _param):
+        if event == cv2.EVENT_LBUTTONUP:
+            try:
+                face_clicks.put_nowait((x, y))
+            except queue.Full:
+                pass
 
     def _show_face_image(image):
         if not face_window_ready[0]:
-            cv2.namedWindow("Mat Robot", cv2.WINDOW_NORMAL)
+            cv2.namedWindow("Mat Robot", cv2.WINDOW_NORMAL if face_fullscreen else cv2.WINDOW_AUTOSIZE)
             if face_fullscreen:
                 cv2.setWindowProperty("Mat Robot", cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN)
+            cv2.setMouseCallback("Mat Robot", _on_face_click)
             face_window_ready[0] = True
         cv2.imshow("Mat Robot", image)
+
+    def _setup_screen() -> str:
+        """'face' | 'question' | 'pairing'. Chỉ chế độ robot mới hỏi; chế độ khác giữ QR như cũ."""
+        pairing_info = getattr(publisher, "pairing_screen", None)
+        if not pi_auto:
+            return "pairing" if isinstance(pairing_info, dict) else "face"
+        return parent_link.screen(pairing_info)
+
+    def _apply_parent_choice(choice: str) -> None:
+        nonlocal next_face_frame
+        parent_link.set_choice(choice)
+        print("[PHỤ HUYNH] " + ("Chọn theo dõi trên điện thoại: hiện mã QR ghép robot."
+                                if choice == CHOICE_YES else "Chọn không theo dõi: vào mặt robot."), flush=True)
+        speaker.say(YES_SPEECH if choice == CHOICE_YES else NO_SPEECH, allow_cloud=False, remember=False)
+        next_face_frame = 0.0  # đổi màn hình ngay
+
+    def _handle_parent_link_text(text: str) -> bool:
+        """Câu phụ huynh nói khi đang hỏi có/không, đang hiện QR, hoặc "kết nối ba mẹ". True = đã xử lý."""
+        if not pi_auto:
+            return False
+        screen_now = _setup_screen()
+        answer = parse_yes_no(text)
+        if screen_now == "question" and answer is not None:
+            _apply_parent_choice(answer)
+            return True
+        if screen_now == "pairing" and answer == CHOICE_NO:
+            _apply_parent_choice(CHOICE_NO)
+            return True
+        if is_reconnect_request(text):
+            if isinstance(getattr(publisher, "pairing_screen", None), dict):
+                _apply_parent_choice(CHOICE_YES)
+            elif getattr(publisher, "robot_token", ""):
+                speaker.say("Robot đã được ghép với ba mẹ rồi nha.", allow_cloud=False, remember=False)
+            else:
+                speaker.say(RECONNECT_UNAVAILABLE_SPEECH, allow_cloud=False, remember=False)
+            return True
+        return False
     mic_state = {"state": "idle", "changed_at": 0.0, "last_error": ""}
     stt_client = None
     mic_controller = None
@@ -1311,7 +1374,12 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                         (20, max(25, h - 40)), cv2.FONT_HERSHEY_SIMPLEX,
                         0.55, (100, 235, 100), 2)
         visual_now = monotonic()
+        setup_screen = _setup_screen()
+        if setup_screen == "question" and not parent_question_spoken[0] and speaker.is_idle():
+            speaker.say(QUESTION_SPEECH, allow_cloud=False, remember=False)
+            parent_question_spoken[0] = True
         care_busy = (capture is not None or llm_state["busy"] or teach_back.round_open
+                     or setup_screen == "question"
                      or care_chat or brain_break.round_open or not followup_queue.empty() or not speaker.is_idle()
                      or visual_now < max(quiet_after_activity_until, break_until))
         event = care_schedule.update(
@@ -1386,7 +1454,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
         _draw_monitor_alerts(frame, alerts, visual_now)
         pairing = getattr(publisher, "pairing_screen", None)
         # Camera ẩn thì mã QR ghép robot hiện toàn màn hình mặt robot thay cho khuôn mặt.
-        pairing_on_face = isinstance(pairing, dict) and not show_camera
+        pairing_on_face = setup_screen == "pairing" and isinstance(pairing, dict) and not show_camera
         if show_face and visual_now >= next_face_frame:
             visual_nudge = any(expiry > visual_now for _, expiry in alerts.values())
             mood = ("listening" if mic_state["state"] == "listening" else
@@ -1396,8 +1464,11 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                     "nudge" if visual_nudge else
                     teach_mood if visual_now < teach_mood_until else
                     "letter" if letter_box.pending_is_remote or visual_now < letter_visible_until else "idle")
-            if pairing_on_face:
-                _show_face_image(render_pairing_screen(pairing))
+            if setup_screen == "question":
+                _show_face_image(render_question_screen())
+            elif pairing_on_face:
+                pairing_img = render_pairing_screen(pairing)
+                _show_face_image(add_later_button(pairing_img) if pi_auto else pairing_img)
             else:
                 _show_face_image(face_renderer.render(
                     mood=mood, now=visual_now, snooze_seconds=quiet_remaining,
@@ -1408,9 +1479,18 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                 ))
             next_face_frame = visual_now + 1.0 / 6.0
         if show_camera:
-            if isinstance(pairing, dict):
+            if setup_screen == "pairing" and isinstance(pairing, dict):
                 draw_pairing_overlay(frame, pairing)
             cv2.imshow("Robot Hoc Tap - Monitor", frame)
+        while not face_clicks.empty():
+            click_x, click_y = face_clicks.get_nowait()
+            if setup_screen == "question":
+                for choice, rect in question_buttons().items():
+                    if hit(rect, click_x, click_y):
+                        _apply_parent_choice(choice)
+                        break
+            elif setup_screen == "pairing" and pi_auto and hit(later_button(), click_x, click_y):
+                _apply_parent_choice(CHOICE_NO)
         key = cv2.waitKey(1) & 0xFF
         if key == ord('q'):
             break
@@ -1608,6 +1688,8 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                     question, tutor, publisher, speaker, llm_state,
                     parent_report=parent_report,
                 )
+            elif _handle_parent_link_text(question):
+                pass
             elif (voice_command := parse_robot_voice_command(question)) is not None:
                 _execute_voice_command(voice_command)
             elif reply_mode == "page_capture" and enable_gate:

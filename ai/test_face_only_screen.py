@@ -24,8 +24,8 @@ def test_camera_window_hidden_by_default_in_robot_mode():
 
 def test_pairing_qr_moves_to_face_screen_when_camera_hidden():
     body = _SOURCE.replace("\r\n", "\n")
-    assert "pairing_on_face = isinstance(pairing, dict) and not show_camera" in body
-    assert "_show_face_image(render_pairing_screen(pairing))" in body
+    assert "pairing_on_face = setup_screen == \"pairing\" and isinstance(pairing, dict) and not show_camera" in body
+    assert "pairing_img = render_pairing_screen(pairing)" in body
 
 
 def test_toggle_keys_keep_at_least_one_window():

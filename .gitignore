@@ -10,6 +10,7 @@ __pycache__/
 !.env.example
 .robot_token
 .robot_identity
+.robot_setup.json
 
 # IDE & API Tools
 .vscode/
