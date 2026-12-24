@@ -250,3 +250,48 @@ CREATE TABLE IF NOT EXISTS election_votes (
     voted_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (position_id, voter_student_id)
 );
+
+-- Cầu nối Ba Mẹ: lời nhắn và báo cáo tổng hợp gắn với robot.
+CREATE TABLE IF NOT EXISTS parent_messages (
+    message_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    robot_id BIGINT NOT NULL CONSTRAINT fk_parent_messages_robot
+        REFERENCES robots(robot_id) ON DELETE CASCADE,
+    sender_label TEXT NOT NULL DEFAULT 'Ba mẹ' CONSTRAINT chk_parent_messages_sender_label
+        CHECK (char_length(sender_label) <= 40),
+    content TEXT NOT NULL CONSTRAINT chk_parent_messages_content
+        CHECK (char_length(content) BETWEEN 1 AND 240),
+    status TEXT NOT NULL DEFAULT 'PENDING' CONSTRAINT chk_parent_messages_status
+        CHECK (status IN ('PENDING', 'DELIVERED', 'EXPIRED')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    delivered_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_parent_messages_robot_status ON parent_messages (robot_id, status, created_at);
+
+CREATE TABLE IF NOT EXISTS parent_reports (
+    report_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    robot_id BIGINT NOT NULL CONSTRAINT fk_parent_reports_robot
+        REFERENCES robots(robot_id) ON DELETE CASCADE,
+    session_id TEXT CONSTRAINT chk_parent_reports_session_id CHECK (char_length(session_id) <= 64),
+    report_type TEXT NOT NULL DEFAULT 'PERIODIC' CONSTRAINT chk_parent_reports_type
+        CHECK (report_type IN ('PERIODIC', 'HEALTH_ALERT', 'SESSION_END')),
+    duration_minutes INTEGER NOT NULL DEFAULT 0,
+    posture_alerts INTEGER NOT NULL DEFAULT 0,
+    drowsy_alerts INTEGER NOT NULL DEFAULT 0,
+    distracted_alerts INTEGER NOT NULL DEFAULT 0,
+    water_breaks INTEGER NOT NULL DEFAULT 0,
+    eye_breaks INTEGER NOT NULL DEFAULT 0,
+    study_turns INTEGER NOT NULL DEFAULT 0,
+    pages_read INTEGER NOT NULL DEFAULT 0,
+    subjects_studied JSONB NOT NULL DEFAULT '[]'::jsonb CONSTRAINT chk_parent_reports_subjects_array
+        CHECK (jsonb_typeof(subjects_studied) = 'array'),
+    health_flags JSONB NOT NULL DEFAULT '[]'::jsonb CONSTRAINT chk_parent_reports_flags_array
+        CHECK (jsonb_typeof(health_flags) = 'array'),
+    needs_parent_attention BOOLEAN NOT NULL DEFAULT FALSE,
+    summary_text TEXT NOT NULL CONSTRAINT chk_parent_reports_summary_text CHECK (char_length(summary_text) <= 500),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_parent_reports_counters CHECK (
+        duration_minutes >= 0 AND posture_alerts >= 0 AND drowsy_alerts >= 0 AND distracted_alerts >= 0
+        AND water_breaks >= 0 AND eye_breaks >= 0 AND study_turns >= 0 AND pages_read >= 0
+    )
+);
+CREATE INDEX IF NOT EXISTS idx_parent_reports_robot_created ON parent_reports (robot_id, created_at);

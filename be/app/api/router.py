@@ -3,7 +3,8 @@ from fastapi import APIRouter, Depends
 
 from app.api.dependencies import get_current_admin
 from app.api.routes import (
-    accounts, announcements, auth, devices, elections, invites, events, family, health, llm_logs, prompts, providers, settings, stats,
+    accounts, announcements, auth, devices, elections, invites, events, family, health, llm_logs, parent_bridge,
+    prompts, providers, settings, stats,
 )
 
 legacy_router = APIRouter()
@@ -33,3 +34,4 @@ router.include_router(stats.legacy_router, dependencies=[Depends(get_current_adm
 router.include_router(stats.router, dependencies=[Depends(get_current_admin)])
 router.include_router(llm_logs.device_router)
 router.include_router(llm_logs.history_router, dependencies=[Depends(get_current_admin)])
+router.include_router(parent_bridge.router)
