@@ -1,8 +1,8 @@
 # Tầng route: đọc và cập nhật cấu hình ngưỡng cảnh báo qua app_settings.
-# Mọi tài khoản đã đăng nhập được xem; chỉ admin và giáo viên được sửa.
+# Tài khoản đã đăng nhập và robot được xem. Admin và giáo viên được sửa.
 from fastapi import APIRouter, Depends
 
-from app.api.dependencies import Connection, get_current_admin, require_roles
+from app.api.dependencies import Connection, get_current_account_or_device, require_roles
 from app.common.response import response
 from app.schemas.settings import SettingsPayload, SettingsResponse
 from app.services import setting_service
@@ -10,7 +10,7 @@ from app.services import setting_service
 router = APIRouter(prefix="/settings", tags=["settings"])
 
 
-@router.get("", response_model=SettingsResponse, dependencies=[Depends(get_current_admin)])
+@router.get("", response_model=SettingsResponse, dependencies=[Depends(get_current_account_or_device)])
 def get_settings(connection: Connection):
     return response(setting_service.get_all(connection))
 

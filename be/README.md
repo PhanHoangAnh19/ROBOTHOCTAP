@@ -190,8 +190,7 @@ sau từng test. Các kiểm thử provider dùng phản hồi LLM giả lập, 
 
 ## Phạm vi còn thiếu từ project gốc
 
-- `dashboard.html` hiện thiếu hàm `triggerSensor` và phần cuối tài liệu HTML;
-  không sửa vì nằm ngoài `be/`.
+- Dashboard quản trị đã được chuyển sang ứng dụng riêng tại `web-service/` (**Vue 3 + Vite**, chạy qua `npm run dev` tại `http://localhost:5173`), giao tiếp trực tiếp với các API công khai (`POST /sensor-event`, `POST /ask-ai`, `GET /events`) và bộ API quản trị `/api/v1/*`; file `dashboard.html` cũ không còn sử dụng.
 - Chưa có định nghĩa phiên học hay dữ liệu bắt đầu/kết thúc phiên trong API gốc;
   giữ cách tính thời lượng cũ, chưa thêm thống kê số phiên.
 - Không có file dữ liệu SQLite trong `be/` lúc khảo sát; không có dữ liệu cũ để chuyển.
