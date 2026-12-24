@@ -1,5 +1,7 @@
 # Tầng schema: sự kiện và câu hỏi chỉ nhận văn bản, cấm mọi trường ngoài khai báo.
-from pydantic import BaseModel, ConfigDict
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.guards import TextNoImage
 
@@ -11,6 +13,7 @@ class EventSchema(BaseModel):
 class AskPayload(EventSchema):
     question: TextNoImage
     mode: str = "GIAI_TOAN"
+    session_id: Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")] | None = None
 
 
 class SensorEventPayload(EventSchema):

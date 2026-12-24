@@ -116,3 +116,45 @@ def test_parent_sends_absence_request_teacher_replies(client, db, admin):
     assert client.delete(f"{URL}/{data['id']}", headers=other_parent).status_code == 404
     assert client.delete(f"{URL}/{data['id']}", headers=parent).status_code == 200
     assert titles(client, teacher) == []
+
+
+def test_new_accounts_do_not_get_old_announcements(client, db, admin):
+    admin_h, _ = admin
+    old_parent = login_as(client, db, "phu_huynh")
+    assert client.post(URL, headers=admin_h, json={"category": "khac", "audience": "tat_ca", "title": "Cũ" + TAG}).status_code == 200
+    # Test chạy trong một giao dịch nên mọi giờ tạo trùng nhau: lùi giờ thông báo cho giống "gửi từ hôm qua"
+    db.execute("UPDATE announcements SET created_at = created_at - interval '1 day' WHERE title = %s", ("Cũ" + TAG,))
+    old_id = client.get("/api/v1/auth/me", headers=old_parent).json()["id"]
+    db.execute("UPDATE admin_accounts SET created_at = created_at - interval '2 day' WHERE account_id = %s", (old_id,))
+    # Tài khoản tạo SAU thông báo: không nhận thông báo cũ; tài khoản có trước vẫn nhận
+    new_parent, new_teacher = login_as(client, db, "phu_huynh"), login_as(client, db, "giao_vien")
+    assert "Cũ" in titles(client, old_parent)
+    assert "Cũ" not in titles(client, new_parent) and "Cũ" not in titles(client, new_teacher)
+    assert unread(client, new_parent) == 0
+    # Thông báo gửi sau khi tạo tài khoản thì nhận bình thường
+    client.post(URL, headers=admin_h, json={"category": "khac", "audience": "tat_ca", "title": "Mới" + TAG})
+    assert titles(client, new_parent) == ["Mới"] and titles(client, old_parent)[:2] == ["Mới", "Cũ"]
+
+
+def test_teacher_sends_private_announcement_to_one_child_parent(client, db, admin):
+    admin_h, _ = admin
+    teacher, other_teacher = login_as(client, db, "giao_vien"), login_as(client, db, "giao_vien")
+    parent, other_parent = login_as(client, db, "phu_huynh"), login_as(client, db, "phu_huynh")
+    klass = client.post("/api/v1/classes", headers=teacher, json={"name": "1A"}).json()
+    bin_ = client.post("/api/v1/students", headers=parent, json={"nickname": "Bin", "grade": 1}).json()
+    na = client.post("/api/v1/students", headers=other_parent, json={"nickname": "Na", "grade": 1}).json()
+    for h, c in ((parent, bin_), (other_parent, na)):
+        client.post(f"/api/v1/students/{c['id']}/classes", headers=h, json={"join_code": klass["join_code"]})
+
+    note = {"category": "khac", "audience": "rieng", "student_id": bin_["id"], "title": "Riêng Bin" + TAG, "body": "Con quên áo."}
+    assert client.post(URL, headers=teacher, json={**note, "student_id": None}).status_code == 400
+    assert client.post(URL, headers=other_teacher, json=note).status_code == 404  # bé không ở lớp mình
+    assert client.post(URL, headers=parent, json=note).status_code == 403
+    sent = client.post(URL, headers=teacher, json=note)
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["student_nickname"] == "Bin" and sent.json()["audience"] == "rieng"
+    assert titles(client, parent) == ["Riêng Bin"] and titles(client, other_parent) == []
+    assert titles(client, other_teacher) == [] and "Riêng Bin" in titles(client, teacher)
+    # Admin gửi riêng cho bé bất kỳ
+    assert client.post(URL, headers=admin_h, json={**note, "student_id": na["id"], "title": "Riêng Na" + TAG}).status_code == 200
+    assert titles(client, other_parent) == ["Riêng Na"]

@@ -156,14 +156,14 @@ def main():
     parser.add_argument(
         "--max-width", "-w",
         type=int,
-        default=800,
-        help="Chiều rộng tối đa sau downscale (mặc định: 800px)."
+        default=520,
+        help="Chiều rộng tối đa sau downscale (mặc định: 520px như production)."
     )
     parser.add_argument(
         "--quality", "-q",
         type=int,
-        default=82,
-        help="Chất lượng JPEG 0–100 (mặc định: 82)."
+        default=70,
+        help="Chất lượng JPEG 0–100 (mặc định: 70 như production)."
     )
     parser.add_argument(
         "--no-display",

@@ -4,8 +4,8 @@ import type { Role } from '@/api/auth'
 import { request } from '@/api/admin'
 
 export type AnnouncementCategory = 'nghi_hoc' | 'day_bu' | 'hoc_online' | 'bai_tap' | 'khac' | 'xin_nghi'
-/** giao_vien_lop: phụ huynh gửi cho giáo viên của lớp con đang học */
-export type AnnouncementAudience = 'lop' | 'tat_ca' | 'giao_vien' | 'phu_huynh' | 'giao_vien_lop'
+/** giao_vien_lop: phụ huynh gửi cho giáo viên của lớp con đang học; rieng: gửi riêng phụ huynh một bé */
+export type AnnouncementAudience = 'lop' | 'tat_ca' | 'giao_vien' | 'phu_huynh' | 'giao_vien_lop' | 'rieng'
 
 export interface Announcement {
   id: number
@@ -48,7 +48,7 @@ export const CATEGORY_LABEL: Record<AnnouncementCategory, string> = {
   xin_nghi: 'Xin nghỉ học',
 }
 
-export const AUDIENCE_LABEL: Record<Exclude<AnnouncementAudience, 'lop' | 'giao_vien_lop'>, string> = {
+export const AUDIENCE_LABEL: Record<Exclude<AnnouncementAudience, 'lop' | 'giao_vien_lop' | 'rieng'>, string> = {
   tat_ca: 'Tất cả mọi người',
   giao_vien: 'Tất cả giáo viên',
   phu_huynh: 'Tất cả phụ huynh',
