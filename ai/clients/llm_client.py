@@ -1,13 +1,17 @@
 """
-llm_client.py — Gọi LLM vision (Gemini) từ robot với ảnh trang vở ĐÃ QUA Privacy Gate (D1, D3, D4, Q8).
+llm_client.py — Gọi LLM vision (Gemini/OpenAI/Claude) từ robot với ảnh trang vở ĐÃ QUA Privacy Gate (D1, D3, D4, D5, Q8).
 
 Theo kiến trúc (04_Kien_truc_he_thong.md): ảnh trang đi THẲNG từ robot lên LLM API,
 backend chỉ nhận lại log dạng văn bản/số (POST /llm-log). Ảnh chỉ nằm trong RAM,
 không ghi đĩa, không in ra log, không gửi cho backend.
 
 Cấu hình (biến môi trường hoặc file ai/.env — đã nằm trong .gitignore):
-    GEMINI_API_KEY   khóa API (bắt buộc để gọi thật; thiếu thì trả trạng thái "offline")
+    LLM_PROVIDER     gemini (mặc định) | openai | claude; rác/trống → gemini
+    GEMINI_API_KEY   khóa API Gemini (bắt buộc để gọi thật; thiếu thì trả trạng thái "offline")
     GEMINI_MODEL     mặc định gemini-3.5-flash-lite (tự thử mô hình dự phòng nếu Google khai tử)
+    OPENAI_API_KEY   khóa API OpenAI; OPENAI_MODEL mặc định gpt-4o-mini
+    ANTHROPIC_API_KEY (hoặc CLAUDE_API_KEY) khóa API Claude; CLAUDE_MODEL mặc định
+                     claude-3-5-haiku-latest
     LLM_TIMEOUT      giây, mặc định 15 (giá trị rác/không dương → dùng mặc định)
     AI_SESSION_IDLE_SECONDS  giây nghỉ để tự cắt phiên, mặc định 600 (rác/không dương → 600)
 """
@@ -40,6 +44,37 @@ _THINKING_REJECTION_MARKERS = ("thinkingconfig", "thinkingbudget", "thinking")
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 MODEL_FALLBACKS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest")
 MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+# D5 (Should): tùy chọn đổi nhà cung cấp LLM qua cấu hình, mặc định vẫn là Gemini.
+SUPPORTED_PROVIDERS = ("gemini", "openai", "claude")
+DEFAULT_PROVIDER = "gemini"
+PROVIDER_ALIASES = {
+    "gemini": "gemini",
+    "google": "gemini",
+    "openai": "openai",
+    "claude": "claude",
+    "anthropic": "claude",
+}
+PROVIDER_LABELS = {"gemini": "Gemini", "openai": "OpenAI", "claude": "Claude"}
+PROVIDER_API_KEY_ENVS = {
+    "gemini": ("GEMINI_API_KEY",),
+    "openai": ("OPENAI_API_KEY",),
+    "claude": ("ANTHROPIC_API_KEY", "CLAUDE_API_KEY"),
+}
+PROVIDER_MODEL_ENVS = {
+    "gemini": ("GEMINI_MODEL",),
+    "openai": ("OPENAI_MODEL",),
+    "claude": ("CLAUDE_MODEL", "ANTHROPIC_MODEL"),
+}
+DEFAULT_PROVIDER_MODELS = {
+    "gemini": DEFAULT_MODEL,
+    "openai": "gpt-4o-mini",
+    "claude": "claude-3-5-haiku-latest",
+}
+OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
+ANTHROPIC_DEFAULT_BASE_URL = "https://api.anthropic.com/v1"
+ANTHROPIC_VERSION = "2023-06-01"
+REMOTE_MAX_TOKENS = 1024
+REMOTE_TEMPERATURE = 0.4
 # Issue #21: phiên học tối đa 5 lượt hỏi–đáp (deque 10 phần tử = 5 cặp hỏi/đáp) và
 # tự cắt khi bé nghỉ quá 10 phút. Mã phiên chỉ gồm [A-Za-z0-9_-], tối đa 64 ký tự.
 SESSION_MAX_TURNS = 5
@@ -181,11 +216,200 @@ def _usage(body: dict) -> dict:
     }
 
 
+def _resolve_provider(raw: str | None) -> str:
+    """Đọc tên nhà cung cấp LLM; rác/trống → mặc định Gemini."""
+    value = str(raw or "").strip().casefold()
+    return PROVIDER_ALIASES.get(value, DEFAULT_PROVIDER)
+
+
+def _provider_label(provider: str) -> str:
+    return PROVIDER_LABELS.get(provider, PROVIDER_LABELS[DEFAULT_PROVIDER])
+
+
+def _provider_api_key(provider: str) -> str:
+    for env_name in PROVIDER_API_KEY_ENVS.get(provider, ()):
+        value = os.environ.get(env_name, "")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def _provider_model(provider: str, explicit_model: str | None = None) -> str:
+    """Chọn model theo provider; tên rác quay về mặc định an toàn."""
+    raw_model = str(explicit_model).strip() if explicit_model else ""
+    if not raw_model:
+        for env_name in PROVIDER_MODEL_ENVS.get(provider, ()):
+            candidate = os.environ.get(env_name, "")
+            if isinstance(candidate, str) and candidate.strip():
+                raw_model = candidate.strip()
+                break
+    fallback = DEFAULT_PROVIDER_MODELS.get(provider, DEFAULT_MODEL)
+    return raw_model if MODEL_NAME_RE.match(raw_model) else fallback
+
+
+def _text_parts(parts) -> str:
+    if not isinstance(parts, list):
+        return ""
+    return "".join(
+        part["text"] for part in parts
+        if isinstance(part, dict) and isinstance(part.get("text"), str)
+    )
+
+
+def _current_image_part(parts) -> tuple[str, str] | None:
+    if not isinstance(parts, list):
+        return None
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        inline = part.get("inlineData")
+        if isinstance(inline, dict) and isinstance(inline.get("data"), str) and inline.get("data"):
+            mime = inline.get("mimeType")
+            return (mime if isinstance(mime, str) and mime else "image/jpeg", inline["data"])
+    return None
+
+
+def _history_as_messages(history) -> list[dict]:
+    """Chuyển lịch sử phiên (role user/model kiểu Gemini) sang messages user/assistant."""
+    messages = []
+    for turn in history or []:
+        if not isinstance(turn, dict):
+            continue
+        role = "assistant" if turn.get("role") == "model" else "user"
+        messages.append({"role": role, "content": _text_parts(turn.get("parts"))})
+    return messages
+
+
+def _openai_base_url() -> str:
+    raw = str(os.environ.get("OPENAI_BASE_URL") or OPENAI_DEFAULT_BASE_URL).strip().rstrip("/")
+    return raw or OPENAI_DEFAULT_BASE_URL
+
+
+def _anthropic_base_url() -> str:
+    raw = str(os.environ.get("ANTHROPIC_BASE_URL") or ANTHROPIC_DEFAULT_BASE_URL).strip().rstrip("/")
+    return raw or ANTHROPIC_DEFAULT_BASE_URL
+
+
+def _build_openai_request(model: str, system_text: str, history, parts, api_key: str):
+    messages = [{"role": "system", "content": system_text}]
+    messages.extend(_history_as_messages(history))
+    question = _text_parts(parts)
+    image = _current_image_part(parts)
+    if image is not None:
+        mime, data = image
+        content = [
+            {"type": "text", "text": question},
+            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}},
+        ]
+    else:
+        content = question
+    messages.append({"role": "user", "content": content})
+    payload = {
+        "model": model,
+        "messages": messages,
+        "max_tokens": REMOTE_MAX_TOKENS,
+        "temperature": REMOTE_TEMPERATURE,
+    }
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    return f"{_openai_base_url()}/chat/completions", payload, headers
+
+
+def _build_claude_request(model: str, system_text: str, history, parts, api_key: str):
+    messages = _history_as_messages(history)
+    question = _text_parts(parts)
+    image = _current_image_part(parts)
+    if image is not None:
+        mime, data = image
+        content = [
+            {"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}},
+            {"type": "text", "text": question},
+        ]
+    else:
+        content = question
+    messages.append({"role": "user", "content": content})
+    payload = {
+        "model": model,
+        "max_tokens": REMOTE_MAX_TOKENS,
+        "temperature": REMOTE_TEMPERATURE,
+        "system": system_text,
+        "messages": messages,
+    }
+    headers = {
+        "x-api-key": api_key,
+        "anthropic-version": ANTHROPIC_VERSION,
+        "Content-Type": "application/json",
+    }
+    return f"{_anthropic_base_url()}/messages", payload, headers
+
+
+def _openai_response(body: dict) -> tuple[str, dict]:
+    if not isinstance(body, dict):
+        raise KeyError("body")
+    choices = body.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        raise KeyError("choices")
+    message = choices[0].get("message")
+    if not isinstance(message, dict):
+        raise KeyError("message")
+    content = message.get("content")
+    if isinstance(content, str):
+        text = content.strip()
+    elif isinstance(content, list):
+        text = "".join(
+            block.get("text", "") for block in content
+            if isinstance(block, dict) and isinstance(block.get("text"), str)
+        ).strip()
+    else:
+        raise KeyError("content")
+    if not text:
+        raise KeyError("empty")
+    usage = body.get("usage")
+    if not isinstance(usage, dict):
+        usage = {}
+    details = usage.get("prompt_tokens_details")
+    if not isinstance(details, dict):
+        details = {}
+    parsed_usage = {
+        "input_tokens": int(usage.get("prompt_tokens", 0) or 0),
+        "output_tokens": int(usage.get("completion_tokens", 0) or 0),
+        "image_tokens": int(details.get("image_tokens", 0) or 0),
+    }
+    return text, parsed_usage
+
+
+def _claude_response(body: dict) -> tuple[str, dict]:
+    if not isinstance(body, dict):
+        raise KeyError("body")
+    content = body.get("content")
+    if isinstance(content, str):
+        text = content.strip()
+    elif isinstance(content, list):
+        text = "".join(
+            block.get("text", "") for block in content
+            if isinstance(block, dict)
+            and block.get("type", "text") == "text"
+            and isinstance(block.get("text"), str)
+        ).strip()
+    else:
+        raise KeyError("content")
+    if not text:
+        raise KeyError("empty")
+    usage = body.get("usage")
+    if not isinstance(usage, dict):
+        usage = {}
+    parsed_usage = {
+        "input_tokens": int(usage.get("input_tokens", 0) or 0),
+        "output_tokens": int(usage.get("output_tokens", 0) or 0),
+        "image_tokens": 0,
+    }
+    return text, parsed_usage
+
+
 class PageTutorClient:
     """Hỏi LLM về một trang vở đã được Privacy Gate cho qua."""
 
     def __init__(self, system_prompt: str, model: str | None = None, timeout: float | None = None,
-                 idle_seconds: float | None = None):
+                 idle_seconds: float | None = None, provider: str | None = None):
         # 10 phần tử = 5 lượt hỏi–đáp gần nhất của phiên (issue #21). Chỉ chữ, không bao giờ giữ ảnh (Q10).
         self.history = deque(maxlen=SESSION_MAX_TURNS * 2)
         # Khoá bảo vệ phiên khi luồng nền LLM chạy song song với thao tác đổi phiên của người dùng.
@@ -193,10 +417,13 @@ class PageTutorClient:
         self._session_seq = 0
         _load_dotenv()
         self.system_prompt = system_prompt
-        self.api_key = os.environ.get("GEMINI_API_KEY", "")
-        raw_model = (model or os.environ.get("GEMINI_MODEL") or "").strip()
+        # D5: LLM_PROVIDER=gemini (mặc định) | openai | claude; tham số provider thắng env.
+        raw_provider = provider if provider is not None else os.environ.get("LLM_PROVIDER")
+        self.provider = _resolve_provider(raw_provider)
+        self.provider_label = _provider_label(self.provider)
+        self.api_key = _provider_api_key(self.provider)
         # Tên model rác (khoảng trắng, URL lạ) quay về mặc định thay vì gọi API bằng chuỗi hỏng.
-        self.model = raw_model if MODEL_NAME_RE.match(raw_model) else DEFAULT_MODEL
+        self.model = _provider_model(self.provider, model)
         self.timeout = _positive_float(
             timeout if timeout is not None else os.environ.get("LLM_TIMEOUT"), 15.0
         )
@@ -317,7 +544,8 @@ class PageTutorClient:
              instruction: str = PAGE_INSTRUCTION, system_prompt: str | None = None,
              salutation: str | None = None) -> dict:
         result = {
-            "status": "offline", "answer": OFFLINE_ANSWER, "provider": "Gemini", "model": self.model,
+            "status": "offline", "answer": OFFLINE_ANSWER, "provider": self.provider_label,
+            "model": self.model,
             "input_tokens": 0, "output_tokens": 0, "image_tokens": 0, "llm_latency_ms": None,
             # Trả kèm phiên để báo cáo/log ghi đúng phiên, kể cả khi phiên bị đổi giữa chừng (#21).
             "session_id": self.session_id, "session_turns": self.turns, "committed": False,
@@ -337,16 +565,24 @@ class PageTutorClient:
         effective_instruction = _instruction_for_salutation(
             instruction, _resolve_salutation(salutation, base_prompt)
         )
+        system_text = f"{base_prompt}\n\n{effective_instruction}"
+        turn_started = time.perf_counter()
+        if self.provider != "gemini":
+            return self._ask_remote(
+                result=result, session_seq=session_seq, question=question,
+                estimated_image_tokens=estimated_image_tokens, history=history,
+                parts=parts, prior_turns=prior_turns, system_text=system_text,
+                turn_started=turn_started,
+            )
         base_generation_config = {"maxOutputTokens": 1024, "temperature": 0.4}
         payload = {
-            "systemInstruction": {"parts": [{"text": f"{base_prompt}\n\n{effective_instruction}"}]},
+            "systemInstruction": {"parts": [{"text": system_text}]},
             "contents": [*history, {"role": "user", "parts": parts}],
             "generationConfig": dict(base_generation_config),
         }
         model_choices = [self.model] + [m for m in MODEL_FALLBACKS if m != self.model]
         model_index = 0
         headers = {"x-goog-api-key": self.api_key, "Content-Type": "application/json"}
-        turn_started = time.perf_counter()
         attempt = 0
         while attempt <= MAX_RETRIES:
             model = model_choices[model_index]
@@ -390,6 +626,51 @@ class PageTutorClient:
                 if model_index:
                     # Model dự phòng chạy được → dùng luôn cho các lượt sau, khỏi 404 mỗi lượt.
                     self.model = model
+                result.update(status="ok", answer=text, committed=committed,
+                              session_turns=prior_turns + (1 if committed else 0),
+                              llm_latency_ms=round((time.perf_counter() - turn_started) * 1000), **usage)
+                if not result["image_tokens"]:
+                    result["image_tokens"] = int(estimated_image_tokens)
+                return result
+            except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
+                attempt += 1
+                if attempt > MAX_RETRIES:
+                    break
+                time.sleep(0.5)
+        result.update(status="error", answer=ERROR_ANSWER)
+        return result
+
+    def _ask_remote(self, *, result: dict, session_seq: int, question: str,
+                    estimated_image_tokens: int, history, parts, prior_turns: int,
+                    system_text: str, turn_started: float) -> dict:
+        """Gọi OpenAI Chat Completions hoặc Claude Messages theo cấu hình D5."""
+        model = self.model
+        result["model"] = model
+        if self.provider == "openai":
+            url, payload, headers = _build_openai_request(
+                model, system_text, history, parts, self.api_key
+            )
+            parse_response = _openai_response
+        else:
+            url, payload, headers = _build_claude_request(
+                model, system_text, history, parts, self.api_key
+            )
+            parse_response = _claude_response
+        attempt = 0
+        while attempt <= MAX_RETRIES:
+            try:
+                res = requests.post(url, json=payload, headers=headers, timeout=self.timeout)
+                if res.status_code == 429 or res.status_code >= 500:
+                    if attempt < MAX_RETRIES:
+                        attempt += 1
+                        time.sleep(0.5)
+                        continue
+                    break
+                if res.status_code != 200:
+                    break
+                body = res.json()
+                text, usage = parse_response(body)
+                committed = self._commit_turn(session_seq, question, text)
                 result.update(status="ok", answer=text, committed=committed,
                               session_turns=prior_turns + (1 if committed else 0),
                               llm_latency_ms=round((time.perf_counter() - turn_started) * 1000), **usage)

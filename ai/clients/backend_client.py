@@ -311,10 +311,13 @@ class BackendEventPublisher:
             "debounce_seconds": float(default_debounce),
             "source": "default_fallback",
         }
-        headers = {}
-        token = os.environ.get("BACKEND_ACCESS_TOKEN") or self.robot_token
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
+        token = (
+            os.environ.get("BACKEND_ACCESS_TOKEN")
+            or self.robot_token
+            or os.getenv("ROBOT_DEVICE_TOKEN")
+            or os.getenv("ROBOT_API_TOKEN")
+        )
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
 
         try:
             res = requests.get(self.settings_url, headers=headers, timeout=0.8)
@@ -413,10 +416,12 @@ class BackendEventPublisher:
                 value = float(report.get(field, 0) or 0)
                 if not math.isfinite(value):
                     raise ValueError("non-finite")
-                normalized = round(value, 1) if field == "duration_minutes" else int(value)
-                safe[field] = max(0, min(100000, normalized))
+                if field == "duration_minutes":
+                    safe[field] = float(max(0.0, min(100000.0, round(value, 1))))
+                else:
+                    safe[field] = int(max(0, min(100000, int(value))))
             except (TypeError, ValueError, OverflowError):
-                safe[field] = 0
+                safe[field] = 0.0 if field == "duration_minutes" else 0
         safe["subjects_studied"] = [
             text for value in (report.get("subjects_studied") or [])[:12]
             if isinstance(value, str) and (text := clean_letter(value, 48))
@@ -426,6 +431,20 @@ class BackendEventPublisher:
             if isinstance(value, str) and (text := re.sub(r"[^a-zA-Z0-9_-]", "", value)[:48])
         ] if isinstance(report.get("health_flags") or [], (list, tuple)) else []
         safe["needs_parent_attention"] = bool(report.get("needs_parent_attention"))
+        raw_sid = report.get("session_id")
+        if isinstance(raw_sid, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", raw_sid.strip()):
+            safe["session_id"] = raw_sid.strip()
+        else:
+            safe["session_id"] = None
+        raw_rtype = str(report.get("report_type") or "").strip().upper()
+        if raw_rtype in ("PERIODIC", "HEALTH_ALERT", "SESSION_END"):
+            safe["report_type"] = raw_rtype
+        else:
+            safe["report_type"] = (
+                "HEALTH_ALERT"
+                if (safe["needs_parent_attention"] or safe["health_flags"])
+                else "PERIODIC"
+            )
         safe["summary_text"] = clean_letter(summary_text, 400)
         return safe
 
@@ -439,6 +458,7 @@ class BackendEventPublisher:
                 f"Báo cáo học tập: {safe['study_turns']} lượt học, "
                 f"{safe['pages_read']} trang vở trong {safe['duration_minutes']} phút."
             )
+            safe["summary_text"] = summary
         event_type = "CANH_BAO_SUC_KHOE" if (
             safe["needs_parent_attention"] or safe["health_flags"]
             or safe["posture_alerts"] or safe["drowsy_alerts"]

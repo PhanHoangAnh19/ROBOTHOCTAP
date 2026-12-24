@@ -1,5 +1,6 @@
-"""Giao tiếp Pi Camera Module 3 qua Picamera2 (RAM-only Q10, hỗ trợ A1 720p & A2 AfWindows/AfTrigger)."""
+"""Giao tiếp Pi Camera Module 3 qua Picamera2 (RAM-only Q10, hỗ trợ A1 720p, A2 AfWindows/AfTrigger & A5 camera thứ 2)."""
 
+from dataclasses import dataclass
 import os
 import numpy as np
 
@@ -11,15 +12,67 @@ def _env_positive_int(name: str, default: int) -> int:
     return default
 
 
+def _env_non_negative_int(name: str, default: int | None) -> int | None:
+    raw = os.getenv(name, "").strip()
+    if raw.isdigit():
+        return int(raw)
+    return default
+
+
+@dataclass(frozen=True)
+class CameraConfig:
+    """A5 [Could]: Cấu hình camera chính và camera phụ (tùy chọn, mặc định tắt camera thứ 2)."""
+
+    primary_mode: str = "webcam"
+    primary_index: int = 0
+    secondary_mode: str = "webcam"
+    secondary_index: int | None = None
+
+
+def load_camera_config(
+    primary_mode: str | None = None,
+    primary_index: int | None = None,
+    secondary_mode: str | None = None,
+    secondary_index: int | None = None,
+) -> CameraConfig:
+    """Đọc cấu hình camera từ tham số CLI hoặc biến môi trường (tách khỏi code — G3/A5)."""
+    p_mode = (primary_mode or os.getenv("AI_CAMERA_MODE", "webcam")).strip().lower()
+    if p_mode not in ("webcam", "picamera2"):
+        p_mode = "webcam"
+    p_idx = int(primary_index) if primary_index is not None else (_env_non_negative_int("AI_CAMERA_INDEX", 0) or 0)
+    if p_idx < 0:
+        p_idx = 0
+
+    s_mode = (secondary_mode or os.getenv("AI_SECONDARY_CAMERA_MODE", p_mode)).strip().lower()
+    if s_mode not in ("webcam", "picamera2"):
+        s_mode = p_mode
+    if secondary_index is not None:
+        s_idx = int(secondary_index) if int(secondary_index) >= 0 else None
+    else:
+        s_idx = _env_non_negative_int("AI_SECONDARY_CAMERA_INDEX", None)
+    if s_idx is not None and s_mode == p_mode and s_idx == p_idx:
+        s_idx = None  # Tránh mở trùng cùng một thiết bị camera với luồng chính.
+
+    return CameraConfig(
+        primary_mode=p_mode,
+        primary_index=p_idx,
+        secondary_mode=s_mode,
+        secondary_index=s_idx,
+    )
+
+
 class PiCameraCapture:
     """Expose Picamera2 frames through the monitor's capture interface with safe A2 autofocus."""
 
-    def __init__(self, width: int | None = None, height: int | None = None):
+    def __init__(self, width: int | None = None, height: int | None = None, camera_num: int | None = None):
         from picamera2 import Picamera2
 
         self.width = int(width) if width else _env_positive_int("ROBOT_PICAM_WIDTH", 640)
         self.height = int(height) if height else _env_positive_int("ROBOT_PICAM_HEIGHT", 480)
-        self.camera = Picamera2()
+        resolved_num = int(camera_num) if camera_num is not None else (_env_non_negative_int("AI_CAMERA_INDEX", 0) or 0)
+        self.camera_num = max(0, resolved_num)
+        # Giữ nguyên lời gọi Picamera2() không tham số khi camera_num == 0 để tương thích 100% test & driver cũ.
+        self.camera = Picamera2() if self.camera_num == 0 else Picamera2(self.camera_num)
         try:
             # Picamera2 RGB888 exposes BGR bytes, as expected by OpenCV.
             config = self.camera.create_video_configuration(
@@ -125,3 +178,50 @@ class PiCameraCapture:
                 print(f"Lỗi dừng Pi Camera: {exc}", flush=True)
             finally:
                 self.camera.close()
+
+
+def open_camera_source(
+    camera_mode: str = "webcam",
+    camera_index: int = 0,
+    *,
+    width: int | None = None,
+    height: int | None = None,
+    cv2_module=None,
+):
+    """Mở nguồn camera theo cấu hình (`webcam` hoặc `picamera2`, chỉ đọc RAM — Q10)."""
+    mode = (camera_mode or "webcam").strip().lower()
+    idx = max(0, int(camera_index))
+    if mode == "picamera2":
+        return PiCameraCapture(width=width, height=height, camera_num=idx)
+    if cv2_module is None:
+        import cv2 as cv2_module
+    cap = cv2_module.VideoCapture(idx)
+    if cap is not None and cap.isOpened() and width and height:
+        try:
+            cap.set(cv2_module.CAP_PROP_FRAME_WIDTH, int(width))
+            cap.set(cv2_module.CAP_PROP_FRAME_HEIGHT, int(height))
+        except (AttributeError, Exception):
+            pass
+    return cap
+
+
+def open_secondary_camera(config: CameraConfig | None = None, *, cv2_module=None):
+    """A5 [Could]: Mở camera thứ 2 (vd. camera chiếu thẳng trang vở) nếu được cấu hình; tắt hoặc lỗi thì trả None."""
+    cfg = config or load_camera_config()
+    if cfg.secondary_index is None:
+        return None
+    try:
+        cap = open_camera_source(
+            cfg.secondary_mode,
+            cfg.secondary_index,
+            width=1280,
+            height=720,
+            cv2_module=cv2_module,
+        )
+        if cap is None or not cap.isOpened():
+            if cap is not None and hasattr(cap, "release"):
+                cap.release()
+            return None
+        return cap
+    except (ImportError, RuntimeError, OSError):
+        return None

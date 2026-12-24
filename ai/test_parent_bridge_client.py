@@ -98,6 +98,129 @@ def test_parent_report_without_health_warning_uses_study_event(monkeypatch):
 def test_parent_report_preserves_fractional_duration():
     safe = BackendEventPublisher._safe_parent_report({"duration_minutes": 12.67}, "Báo cáo.")
     assert safe["duration_minutes"] == 12.7
+    assert safe["report_type"] == "PERIODIC"
+    assert safe["session_id"] is None
+
+
+def test_parent_report_sanitizes_session_id_and_report_type():
+    safe_ok = BackendEventPublisher._safe_parent_report(
+        {
+            "session_id": "sess_20261224_1500_ab12",
+            "report_type": "SESSION_END",
+            "health_flags": ["posture_repeated"],
+        },
+        "Tổng kết cuối buổi.",
+    )
+    assert safe_ok["session_id"] == "sess_20261224_1500_ab12"
+    assert safe_ok["report_type"] == "SESSION_END"
+
+    safe_bad = BackendEventPublisher._safe_parent_report(
+        {
+            "session_id": "invalid space / data:image",
+            "report_type": "UNKNOWN",
+            "needs_parent_attention": True,
+        },
+        "Cảnh báo.",
+    )
+    assert safe_bad["session_id"] is None
+    assert safe_bad["report_type"] == "HEALTH_ALERT"
+
+
+def test_resolve_alert_thresholds_respects_env_overrides_on_fallback(monkeypatch):
+    from ai.main_monitor import _resolve_alert_thresholds
+
+    monkeypatch.setenv("AI_POSTURE_BAD_SECONDS", "14")
+    monkeypatch.setenv("AI_REMINDER_COOLDOWN_SECONDS", "95")
+    monkeypatch.setenv("AI_ATTN_DEBOUNCE_SECONDS", "4.5")
+    monkeypatch.setattr("ai.clients.backend_client.requests.get", Mock(return_value=_response(401, {})))
+
+    publisher = BackendEventPublisher(base_url="http://backend.test:8000", robot_token="tok", auto_claim=False)
+    cfg = _resolve_alert_thresholds(publisher)
+    assert cfg["source"] == "default_fallback"
+    assert cfg["posture_bad_threshold_seconds"] == 14.0
+    assert cfg["reminder_cooldown_seconds"] == 95.0
+    assert cfg["debounce_seconds"] == 4.5
+
+
+def test_fetch_settings_uses_robot_device_token_env(monkeypatch):
+    monkeypatch.delenv("BACKEND_ACCESS_TOKEN", raising=False)
+    monkeypatch.setenv("ROBOT_DEVICE_TOKEN", "env-device-tok")
+    get = Mock(return_value=_response(200, {"data": {"posture_bad_threshold_seconds": 12, "reminder_cooldown_seconds": 80, "debounce_seconds": 5}}))
+    monkeypatch.setattr("ai.clients.backend_client.requests.get", get)
+
+    publisher = BackendEventPublisher(base_url="http://backend.test:8000", robot_token="", auto_claim=False)
+    cfg = publisher.fetch_settings()
+    assert cfg["source"] == "backend_api"
+    assert cfg["posture_bad_threshold_seconds"] == 12.0
+    assert get.call_args.kwargs["headers"] == {"Authorization": "Bearer env-device-tok"}
+
+
+def test_refresh_alert_thresholds_applies_after_auto_claim_and_web_update(monkeypatch):
+    from ai.analyzers.posture_tracker import PostureDebounceTracker
+    from ai.main_monitor import _refresh_alert_thresholds_if_ready
+
+    for var in ("BACKEND_ACCESS_TOKEN", "ROBOT_DEVICE_TOKEN", "ROBOT_API_TOKEN"):
+        monkeypatch.delenv(var, raising=False)
+
+    tracker = PostureDebounceTracker(bad_duration_threshold=10.0, cooldown_seconds=120.0)
+    drowsy = PostureDebounceTracker(bad_duration_threshold=3.0, cooldown_seconds=120.0)
+    distract = PostureDebounceTracker(bad_duration_threshold=12.0, cooldown_seconds=120.0)
+
+    publisher = BackendEventPublisher(base_url="http://backend.test:8000", robot_token="", auto_claim=False)
+    initial_cfg = {
+        "posture_bad_threshold_seconds": 10.0,
+        "reminder_cooldown_seconds": 120.0,
+        "debounce_seconds": 3.0,
+        "source": "default_fallback",
+    }
+
+    # Chưa có token (đang chờ ghép QR): không gọi BE và giữ nguyên fallback
+    get = Mock(return_value=_response(200, {"data": {"posture_bad_threshold_seconds": 18, "reminder_cooldown_seconds": 75, "debounce_seconds": 4}}))
+    monkeypatch.setattr("ai.clients.backend_client.requests.get", get)
+    cfg_waiting = _refresh_alert_thresholds_if_ready(publisher, initial_cfg, tracker, drowsy, distract, 12.0)
+    assert cfg_waiting["source"] == "default_fallback"
+    assert get.call_count == 0
+
+    # Sau khi auto-claim/ghép QR thành công: tự lấy settings từ BE và cập nhật live các tracker
+    publisher.robot_token = "claimed-device-tok"
+    cfg_synced = _refresh_alert_thresholds_if_ready(publisher, cfg_waiting, tracker, drowsy, distract, 12.0)
+    assert cfg_synced["source"] == "backend_api"
+    assert tracker.bad_threshold == 18.0
+    assert tracker.cooldown == 75.0
+    assert drowsy.bad_threshold == 4.0
+    assert distract.bad_threshold == 12.0
+    assert distract.cooldown == 75.0
+
+    # Khi Web đổi ngưỡng giữa phiên (debounce 15 > distract 12): cập nhật tiếp
+    get.return_value = _response(200, {"data": {"posture_bad_threshold_seconds": 25, "reminder_cooldown_seconds": 60, "debounce_seconds": 15}})
+    cfg_updated = _refresh_alert_thresholds_if_ready(publisher, cfg_synced, tracker, drowsy, distract, 12.0)
+    assert cfg_updated["posture_bad_threshold_seconds"] == 25.0
+    assert tracker.bad_threshold == 25.0
+    assert tracker.cooldown == 60.0
+    assert drowsy.bad_threshold == 15.0
+    assert distract.bad_threshold == 15.0
+
+
+def test_parent_report_payload_matches_be_fc28578_contract(monkeypatch):
+    monkeypatch.setenv("ROBOT_PARENT_API", "1")
+    calls = []
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        calls.append((url, json, headers))
+        return _response(200, {"id": "101"})
+
+    monkeypatch.setattr("ai.clients.backend_client.requests.post", fake_post)
+    publisher = BackendEventPublisher(base_url="http://backend.test:8000", robot_token="dev-tok", auto_claim=False)
+    assert publisher.send_parent_report({"study_turns": 0, "report_type": "SESSION_END", "session_id": "sess_01"}, "") is True
+
+    structured = [payload for url, payload, _ in calls if url.endswith("/api/v1/parent-reports")]
+    assert len(structured) == 1
+    body = structured[0]
+    assert "robot_id" not in body
+    assert isinstance(body["duration_minutes"], float)
+    assert body["report_type"] == "SESSION_END"
+    assert body["session_id"] == "sess_01"
+    assert body["summary_text"] != ""
 
 
 def test_remote_family_messages_are_cleaned_deduplicated_and_ack_tracks_id(tmp_path):

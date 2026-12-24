@@ -71,10 +71,21 @@ try:
     from ai.analyzers.eye_state import EyeStateFilter, blink_closed
     from ai.clients.backend_client import BackendEventPublisher
     from ai.clients.llm_client import PageTutorClient
+    from ai.detectors.inference_backend import (
+        CpuMediaPipeFaceBackend,
+        CpuMediaPipePoseBackend,
+        create_face_backend,
+        create_pose_backend,
+    )
     from ai.prompts.llm_socratic import SOCRATIC_SYSTEM_PROMPT
     from ai.utils.image_optimizer import optimize_for_llm
     from ai.utils.pairing_screen import draw_pairing_overlay
-    from ai.utils.pi_camera import PiCameraCapture
+    from ai.utils.pi_camera import (
+        PiCameraCapture,
+        load_camera_config,
+        open_camera_source,
+        open_secondary_camera,
+    )
     from ai.utils.page_signature import page_signature, pages_differ
     from ai.utils.session_gate import can_accept_followup, format_latency
     from ai.utils.runtime_settings import env_threshold
@@ -103,10 +114,21 @@ except ImportError:
     from analyzers.eye_state import EyeStateFilter, blink_closed
     from clients.backend_client import BackendEventPublisher
     from clients.llm_client import PageTutorClient
+    from detectors.inference_backend import (
+        CpuMediaPipeFaceBackend,
+        CpuMediaPipePoseBackend,
+        create_face_backend,
+        create_pose_backend,
+    )
     from prompts.llm_socratic import SOCRATIC_SYSTEM_PROMPT
     from utils.image_optimizer import optimize_for_llm
     from utils.pairing_screen import draw_pairing_overlay
-    from utils.pi_camera import PiCameraCapture
+    from utils.pi_camera import (
+        PiCameraCapture,
+        load_camera_config,
+        open_camera_source,
+        open_secondary_camera,
+    )
     from utils.page_signature import page_signature, pages_differ
     from utils.session_gate import can_accept_followup, format_latency
     from utils.runtime_settings import env_threshold
@@ -133,6 +155,46 @@ def _load_pose_detector():
     if not model_path:
         print("❌ Không tìm thấy pose_landmarker_lite.task!")
         return None
+    use_hailo = os.getenv("AI_INFERENCE_BACKEND", "cpu").strip().lower() == "hailo"
+    try:
+        backend = create_pose_backend(model_path)
+    except Exception as exc:
+        print(f"⚠️ Không khởi tạo được backend suy luận Pose ({type(exc).__name__}).", flush=True)
+        return None
+    if use_hailo and getattr(backend, "backend_name", "") != "hailo_npu":
+        try:
+            backend.close()
+        except Exception:
+            pass
+        return _create_cpu_pose_detector(model_path)
+    return _ensure_hailo_backend_supported(backend, "infer_pose", lambda: _create_cpu_pose_detector(model_path))
+
+
+def _load_face_detector():
+    model_path = _find_model("face_landmarker.task")
+    if not model_path:
+        print("❌ Không tìm thấy face_landmarker.task!")
+        return None
+    use_hailo = os.getenv("AI_INFERENCE_BACKEND", "cpu").strip().lower() == "hailo"
+    if not use_hailo:
+        return _create_cpu_face_detector(model_path)
+    try:
+        backend = create_face_backend(model_path)
+    except Exception as exc:
+        print(f"⚠️ Không khởi tạo được backend suy luận Face ({type(exc).__name__}).", flush=True)
+        return None
+    # Giữ nguyên FaceLandmarker CPU hiện tại khi đang dùng CPU để bảo toàn num_faces,
+    # confidence và face blendshapes phục vụ bộ lọc chớp mắt.
+    if getattr(backend, "backend_name", "") != "hailo_npu":
+        try:
+            backend.close()
+        except Exception:
+            pass
+        return _create_cpu_face_detector(model_path)
+    return _ensure_hailo_backend_supported(backend, "infer_face", lambda: _create_cpu_face_detector(model_path))
+
+
+def _create_cpu_pose_detector(model_path: str):
     options = vision.PoseLandmarkerOptions(
         base_options=python.BaseOptions(model_asset_path=model_path),
         running_mode=vision.RunningMode.IMAGE,
@@ -141,14 +203,10 @@ def _load_pose_detector():
         min_tracking_confidence=0.5,
         num_poses=1,
     )
-    return vision.PoseLandmarker.create_from_options(options)
+    return CpuMediaPipePoseBackend(vision.PoseLandmarker.create_from_options(options))
 
 
-def _load_face_detector():
-    model_path = _find_model("face_landmarker.task")
-    if not model_path:
-        print("❌ Không tìm thấy face_landmarker.task!")
-        return None
+def _create_cpu_face_detector(model_path: str):
     options = vision.FaceLandmarkerOptions(
         base_options=python.BaseOptions(model_asset_path=model_path),
         running_mode=vision.RunningMode.IMAGE,
@@ -157,7 +215,25 @@ def _load_face_detector():
         min_face_detection_confidence=0.35,
         min_face_presence_confidence=0.35,
     )
-    return vision.FaceLandmarker.create_from_options(options)
+    return CpuMediaPipeFaceBackend(vision.FaceLandmarker.create_from_options(options))
+
+
+def _ensure_hailo_backend_supported(backend, infer_method: str, cpu_factory):
+    """Avoid selecting the Hailo adapter unless the installed runtime exposes this model pipeline."""
+    if getattr(backend, "backend_name", "") != "hailo_npu":
+        return backend
+    runtime = getattr(backend, "_vdevice", None)
+    if callable(getattr(runtime, infer_method, None)):
+        return backend
+    if os.getenv("AI_INFERENCE_FALLBACK", "1").strip().lower() in ("0", "false", "no", "off"):
+        backend.close()
+        raise RuntimeError(f"Hailo runtime chưa có pipeline {infer_method}; fallback CPU đang tắt.")
+    try:
+        backend.close()
+    except Exception:
+        pass
+    print(f"⚠️ Hailo runtime chưa có pipeline {infer_method}; dùng CPU MediaPipe để monitor tiếp tục an toàn.", flush=True)
+    return cpu_factory()
 
 
 # ──────────────────────────────────────────────
@@ -560,6 +636,69 @@ def _start_followup(question: str, tutor, publisher, speaker, llm_state: dict,
                            teacher_id, subject), daemon=True).start()
 
 
+def _resolve_alert_thresholds(publisher) -> dict:
+    """Đọc ngưỡng thời gian tư thế/tập trung từ BE; khi offline/401 dùng ngưỡng cấu hình qua .env (B2/B4/G3)."""
+    default_bad = env_threshold("AI_POSTURE_BAD_SECONDS", 10.0, 2.0, 120.0)
+    default_cooldown = env_threshold("AI_REMINDER_COOLDOWN_SECONDS", 120.0, 10.0, 600.0)
+    default_debounce = env_threshold("AI_ATTN_DEBOUNCE_SECONDS", 3.0, 1.0, 30.0)
+    return publisher.fetch_settings(
+        default_bad_threshold=default_bad,
+        default_cooldown=default_cooldown,
+        default_debounce=default_debounce,
+    )
+
+
+def _apply_alert_thresholds(cfg: dict, tracker, drowsy_tracker, distract_tracker, distract_seconds: float) -> tuple[float, float, float]:
+    """Áp dụng 3 ngưỡng thời gian (từ BE hoặc .env) lên các bộ đếm đang chạy."""
+    bad_thresh = max(2.0, min(120.0, float(cfg.get("posture_bad_threshold_seconds", 10.0))))
+    cooldown_sec = max(10.0, min(600.0, float(cfg.get("reminder_cooldown_seconds", 120.0))))
+    attn_debounce = max(1.0, min(30.0, float(cfg.get("debounce_seconds", 3.0))))
+    tracker.bad_threshold = bad_thresh
+    tracker.cooldown = cooldown_sec
+    drowsy_tracker.bad_threshold = attn_debounce
+    drowsy_tracker.cooldown = cooldown_sec
+    distract_tracker.bad_threshold = max(float(distract_seconds), attn_debounce)
+    distract_tracker.cooldown = cooldown_sec
+    return bad_thresh, cooldown_sec, attn_debounce
+
+
+def _refresh_alert_thresholds_if_ready(
+    publisher,
+    current_cfg: dict,
+    tracker,
+    drowsy_tracker,
+    distract_tracker,
+    distract_seconds: float,
+) -> dict:
+    """Đồng bộ lại GET /api/v1/settings sau khi robot nhận token ghép QR/auto-claim hoặc khi Web đổi ngưỡng."""
+    has_token = bool(
+        getattr(publisher, "robot_token", "")
+        or os.getenv("BACKEND_ACCESS_TOKEN")
+        or os.getenv("ROBOT_DEVICE_TOKEN")
+        or os.getenv("ROBOT_API_TOKEN")
+    )
+    if not has_token:
+        return current_cfg
+    new_cfg = _resolve_alert_thresholds(publisher)
+    if new_cfg.get("source") != "backend_api":
+        return current_cfg
+    changed = (
+        current_cfg.get("source") != "backend_api"
+        or new_cfg["posture_bad_threshold_seconds"] != current_cfg.get("posture_bad_threshold_seconds")
+        or new_cfg["reminder_cooldown_seconds"] != current_cfg.get("reminder_cooldown_seconds")
+        or new_cfg["debounce_seconds"] != current_cfg.get("debounce_seconds")
+    )
+    if changed:
+        bad_thresh, cooldown_sec, attn_debounce = _apply_alert_thresholds(
+            new_cfg, tracker, drowsy_tracker, distract_tracker, distract_seconds
+        )
+        print(
+            f"⚙️  Đồng bộ ngưỡng từ Backend: Tư thế sai={bad_thresh:.0f}s | Tập trung={attn_debounce:.0f}s | Cooldown={cooldown_sec:.0f}s",
+            flush=True,
+        )
+    return new_cfg
+
+
 def _send_escalation_in_background(publisher, llm_state):
     try:
         delivered = publisher.send_escalation()
@@ -575,6 +714,7 @@ def _send_escalation_in_background(publisher, llm_state):
 def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = True, save_samples: bool = False,
                 page_question: str = DEFAULT_PAGE_QUESTION, capture_retries: int = 3,
                 enable_tts: bool = True, camera: str = "webcam",
+                camera_index: int | None = None, secondary_camera_index: int | None = None,
                 log_metrics: bool = False, hands_free: bool = False,
                 mic_enabled: bool = False, mic_auto: bool = False,
                 auto_read_letter: bool = False, pi_auto: bool = False,
@@ -604,13 +744,13 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
     if enable_attention and face_detector is None:
         return
 
-    # Đọc ngưỡng cảnh báo từ API /api/v1/settings của BE (fallback an toàn: 10s, 120s, 3s)
+    # Đọc ngưỡng cảnh báo từ API /api/v1/settings của BE (fallback cấu hình .env: 10s, 120s, 3s)
     publisher = BackendEventPublisher()
     if hasattr(publisher, "start_heartbeat"):
         publisher.start_heartbeat()
     parent_report = ParentReportTracker()
     parent_report_events: queue.Queue[tuple] = queue.Queue(maxsize=32)
-    cfg = publisher.fetch_settings(default_bad_threshold=10.0, default_cooldown=120.0, default_debounce=3.0)
+    cfg = _resolve_alert_thresholds(publisher)
     bad_thresh = cfg["posture_bad_threshold_seconds"]
     cooldown_sec = cfg["reminder_cooldown_seconds"]
     attn_debounce = cfg["debounce_seconds"]
@@ -630,6 +770,26 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
     distract_tracker = PostureDebounceTracker(
         bad_duration_threshold=max(distract_seconds, attn_debounce), cooldown_seconds=cooldown_sec,
     )
+    settings_sync = {
+        "busy": False,
+        "next_at": monotonic() + (5.0 if cfg.get("source") != "backend_api" else 60.0),
+        "cfg": cfg,
+    }
+
+    def _sync_settings_worker():
+        try:
+            settings_sync["cfg"] = _refresh_alert_thresholds_if_ready(
+                publisher,
+                settings_sync["cfg"],
+                tracker,
+                drowsy_tracker,
+                distract_tracker,
+                distract_seconds,
+            )
+        except Exception:
+            pass
+        finally:
+            settings_sync["busy"] = False
 
     passed_dir  = os.path.join(CURRENT_DIR, "data", "privacy_passed")
     blocked_dir = os.path.join(CURRENT_DIR, "data", "privacy_blocked")
@@ -637,21 +797,33 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
         os.makedirs(passed_dir, exist_ok=True)
         os.makedirs(blocked_dir, exist_ok=True)
 
+    camera_config = load_camera_config(
+        primary_mode=camera,
+        primary_index=camera_index,
+        secondary_index=secondary_camera_index,
+    )
+    camera = camera_config.primary_mode
     try:
-        cap = PiCameraCapture() if camera == "picamera2" else cv2.VideoCapture(0)
+        cap = open_camera_source(
+            camera,
+            camera_config.primary_index,
+            width=1280,
+            height=720,
+            cv2_module=cv2,
+        )
     except (ImportError, RuntimeError, OSError) as exc:
         print(f"Không mở được {camera}: {exc}", flush=True)
         return
     if not cap.isOpened():
-        print("⚠️ Không mở được webcam!")
+        print(f"⚠️ Không mở được camera chính {camera_config.primary_index} ({camera})!")
         return
-
-    if camera == "webcam":
-        try:
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-        except (AttributeError, cv2.error):
-            pass  # Một số camera/backend chỉ cho dùng độ phân giải mặc định.
+    secondary_cap = open_secondary_camera(camera_config, cv2_module=cv2)
+    if secondary_cap is not None:
+        print(
+            f"📷 Camera phụ {camera_config.secondary_index} đã mở; dùng cho phát hiện trang vở, "
+            "camera chính tiếp tục theo dõi tư thế/khuôn mặt.",
+            flush=True,
+        )
 
     speaker = VietnameseSpeaker(enabled=enable_tts)
 
@@ -723,10 +895,13 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
     def _focus_detected_page():
         """Best-effort Pi camera AF; webcam/OpenCV backends without the API are unaffected."""
         focus = getattr(cap, "focus_on_page", None)
+        if secondary_cap is not None:
+            focus = getattr(secondary_cap, "focus_on_page", None)
         if not callable(focus):
             return False
         try:
-            return bool(focus(corners, raw_frame.shape))
+            shape = page_raw_frame.shape if secondary_cap is not None else raw_frame.shape
+            return bool(focus(corners, shape))
         except Exception as exc:
             print(f"[CAMERA] AF trang vở tạm thời không dùng được ({type(exc).__name__}).", flush=True)
             return False
@@ -1156,6 +1331,20 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
         frame_idx += 1
         raw_frame = frame.copy()
         h, w = frame.shape[:2]
+        page_raw_frame = raw_frame
+        if secondary_cap is not None:
+            secondary_ok, secondary_frame = secondary_cap.read()
+            if secondary_ok and secondary_frame is not None and getattr(secondary_frame, "size", 0):
+                if secondary_frame.shape[:2] != (h, w):
+                    secondary_frame = cv2.resize(secondary_frame, (w, h), interpolation=cv2.INTER_AREA)
+                page_raw_frame = secondary_frame.copy()
+            else:
+                print("⚠️ Camera phụ mất tín hiệu; tiếp tục phát hiện trang trên camera chính.", flush=True)
+                try:
+                    secondary_cap.release()
+                except Exception:
+                    pass
+                secondary_cap = None
         now  = time.time()
         dt   = now - prev_time
         prev_time = now
@@ -1212,9 +1401,9 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
         warped = None
         if enable_gate:
             corners, warped, stability = _process_page_and_gate(
-                frame, raw_frame, h, w, stability_det, last_gate_res,
+                frame, page_raw_frame, h, w, stability_det, last_gate_res,
                 auto_anonymize, anonymize_mode, run_page_inf, page_cache,
-                face_result=face_cache.get("result"),
+                face_result=face_cache.get("result") if secondary_cap is None else None,
             )
             if run_page_inf:
                 if warped is not None and stability.get("is_stable", False):
@@ -1329,18 +1518,38 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                     teacher_id, subject, had_page=had_page, now=visual_now,
                 )
 
+        cur_sid = getattr(tutor, "session_id", None) if tutor is not None else None
         warning = parent_report.health_warning_needed(visual_now)
         if warning:
-            report = parent_report.build_report(visual_now)
+            report = dict(parent_report.build_report(visual_now))
+            report["report_type"] = "HEALTH_ALERT"
+            if cur_sid:
+                report["session_id"] = cur_sid
             publisher.send_parent_report(report, warning)
 
         if parent_report.should_emit_session_end(visual_now):
             report = parent_report.end_session(visual_now)
             if report:
+                report = dict(report)
+                report["report_type"] = "SESSION_END"
+                if cur_sid:
+                    report["session_id"] = cur_sid
                 publisher.send_parent_report(report, report["summary_text"])
         elif parent_report.should_emit_periodic(visual_now):
-            report = parent_report.build_report(visual_now)
+            report = dict(parent_report.build_report(visual_now))
+            report["report_type"] = "PERIODIC"
+            if cur_sid:
+                report["session_id"] = cur_sid
             publisher.send_parent_report(report, report["summary_text"])
+
+        if visual_now >= settings_sync["next_at"] and not settings_sync["busy"]:
+            settings_sync["busy"] = True
+            interval = 5.0 if settings_sync["cfg"].get("source") != "backend_api" else 60.0
+            settings_sync["next_at"] = visual_now + interval
+            try:
+                threading.Thread(target=_sync_settings_worker, args=(), daemon=True).start()
+            except Exception:
+                settings_sync["busy"] = False
 
         if parent_poll_enabled and visual_now >= parent_poll["next_at"]:
             if not parent_poll["busy"]:
@@ -1493,7 +1702,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             # Cập nhật lại ngay cửa sổ phụ nếu đã có ảnh chụp
             if last_captured_target is None:
                 last_capture_is_page = warped is not None
-                last_captured_target = (warped if last_capture_is_page else raw_frame).copy()
+                last_captured_target = (warped if last_capture_is_page else page_raw_frame).copy()
             last_gate_res = privacy_gate.evaluate_image(
                 last_captured_target, auto_anonymize=auto_anonymize, anonymize_mode=anonymize_mode,
                 is_page_crop=last_capture_is_page,
@@ -1504,7 +1713,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
             print(f"🎨 Kiểu che mặt: {anonymize_mode.upper()}")
             if last_captured_target is None:
                 last_capture_is_page = warped is not None
-                last_captured_target = (warped if last_capture_is_page else raw_frame).copy()
+                last_captured_target = (warped if last_capture_is_page else page_raw_frame).copy()
             last_gate_res = privacy_gate.evaluate_image(
                 last_captured_target, auto_anonymize=auto_anonymize, anonymize_mode=anonymize_mode,
                 is_page_crop=last_capture_is_page,
@@ -1553,7 +1762,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                 continue
             if last_captured_target is None:
                 last_capture_is_page = warped is not None
-                last_captured_target = (warped if last_capture_is_page else raw_frame).copy()
+                last_captured_target = (warped if last_capture_is_page else page_raw_frame).copy()
             last_gate_res = privacy_gate.evaluate_image(
                 last_captured_target, auto_anonymize=auto_anonymize, anonymize_mode=anonymize_mode,
                 is_page_crop=last_capture_is_page,
@@ -1646,7 +1855,7 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                 candidate = trim_outer_finger_margin(warped)
         if (candidate is None and capture_now - capture_started >= 1.5
                 and capture_now >= capture.next_frame_at):
-            candidate = _center_page_candidate(raw_frame)
+            candidate = _center_page_candidate(page_raw_frame)
         result, finished = capture.step(
             capture_now, candidate,
             lambda image: privacy_gate.evaluate_image(
@@ -1715,6 +1924,11 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
 
     final_report = parent_report.end_session(monotonic())
     if final_report:
+        final_report = dict(final_report)
+        final_report["report_type"] = "SESSION_END"
+        cur_sid = getattr(tutor, "session_id", None) if tutor is not None else None
+        if cur_sid:
+            final_report["session_id"] = cur_sid
         publisher.send_parent_report(final_report, final_report["summary_text"])
     if mic_controller is not None:
         mic_controller.close()
@@ -1724,6 +1938,8 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
         page_burst.clear()
     speaker.close()
     cap.release()
+    if secondary_cap is not None:
+        secondary_cap.release()
     cv2.destroyAllWindows()
     if pose_detector:
         pose_detector.close()
@@ -1749,6 +1965,10 @@ if __name__ == "__main__":
     parser.add_argument("--no-tts", action="store_true", help="Tắt lời nhắc bằng loa")
     parser.add_argument("--camera", choices=("webcam", "picamera2"), default=None,
                         help="Nguồn camera: webcam USB hoặc Pi Camera qua Picamera2 (mặc định webcam; --pi-auto mặc định Pi Camera)")
+    parser.add_argument("--camera-index", type=int, default=None,
+                        help="Index camera chính (mặc định AI_CAMERA_INDEX hoặc 0)")
+    parser.add_argument("--secondary-camera-index", type=int, default=None,
+                        help="Index camera phụ tùy chọn để đọc trang vở; mặc định AI_SECONDARY_CAMERA_INDEX hoặc tắt")
     parser.add_argument("--log-metrics", action="store_true",
                         help="In FPS monitor, FPS pose và nhiệt độ CPU mỗi phút")
     parser.add_argument("--hands-free", action="store_true",
@@ -1768,6 +1988,8 @@ if __name__ == "__main__":
     common = {"save_samples": args.save_samples, "page_question": args.question,
               "capture_retries": args.capture_retries, "enable_tts": not args.no_tts,
               "camera": args.camera or ("picamera2" if args.pi_auto else "webcam"),
+              "camera_index": args.camera_index,
+              "secondary_camera_index": args.secondary_camera_index,
               "log_metrics": args.log_metrics,
               "hands_free": args.hands_free or args.pi_auto,
               "mic_enabled": args.mic or args.mic_auto or args.pi_auto,
