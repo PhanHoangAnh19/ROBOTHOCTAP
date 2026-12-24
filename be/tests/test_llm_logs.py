@@ -64,6 +64,27 @@ def test_edge_log_roundtrip_newest_first(client, db):
     assert db.execute("SELECT call_source FROM llm_call_logs ORDER BY llm_log_id DESC LIMIT 1").fetchone()["call_source"] == "edge"
 
 
+@pytest.mark.parametrize("session_fields,expected", [
+    ({}, None),
+    ({"session_id": "A"}, "A"),
+    ({"session_id": "A_0-" * 16}, "A_0-" * 16),
+])
+def test_edge_log_stores_optional_session_id(client, db, session_fields, expected):
+    result = client.post("/llm-log", json={**EDGE_LOG, **session_fields})
+    assert result.status_code == 200
+    assert result.json() == {"status": "ok"}
+    row = db.execute("SELECT session_id FROM llm_call_logs ORDER BY llm_log_id DESC LIMIT 1").fetchone()
+    assert row["session_id"] == expected
+
+
+@pytest.mark.parametrize("session_id", ["", "a" * 65, "phien 123", "phien/123"])
+def test_edge_log_rejects_invalid_session_id_without_insert(client, db, session_id):
+    before = count_logs(db)
+    result = client.post("/llm-log", json={**EDGE_LOG, "session_id": session_id})
+    assert result.status_code == 422
+    assert count_logs(db) == before
+
+
 def test_llm_logs_pagination(client, db):
     for i in range(3):
         client.post("/llm-log", json={**EDGE_LOG, "question": f"Câu {i}"})
@@ -76,6 +97,10 @@ def test_llm_logs_pagination(client, db):
     {"image_base64": "x"},
     {"answer": FAKE_JPEG_B64},
     {"question": "xem ảnh data:image/jpeg;base64,/9j/4AAQ"},
+    {"mode": "data:image/png;base64,iVBORw0KGgo"},
+    {"provider": "data:image/png;base64,iVBORw0KGgo"},
+    {"model": "data:image/png;base64,iVBORw0KGgo"},
+    {"session_id": "data:image/png;base64,iVBORw0KGgo"},
     {"status": "done"},
     {"input_tokens": -1},
     {"latency_ms": -5},
@@ -112,6 +137,21 @@ def test_v1_llm_log_requires_device_and_admin(client, db, admin):
     token = client.post(f"/api/v1/devices/{device_id}/token", headers=headers).json()["token"]
     assert client.post("/api/v1/llm-log", headers={"Authorization": "Bearer " + token}, json=EDGE_LOG).status_code == 200
     assert client.get("/api/v1/llm-logs", headers=headers).json()["logs"][0]["question"] == EDGE_LOG["question"]
+
+
+def test_v1_llm_log_stores_session_id_for_device(client, db, admin):
+    headers, _ = admin
+    device_id = client.post("/api/v1/devices", headers=headers, json={"name": "Robot log theo phiên"}).json()["id"]
+    token = client.post(f"/api/v1/devices/{device_id}/token", headers=headers).json()["token"]
+
+    result = client.post(
+        "/api/v1/llm-log",
+        headers={"Authorization": f"Bearer {token}"},
+        json={**EDGE_LOG, "session_id": "Robot_1-Session_2"},
+    )
+    assert result.status_code == 200
+    row = db.execute("SELECT session_id, robot_id FROM llm_call_logs ORDER BY llm_log_id DESC LIMIT 1").fetchone()
+    assert row == {"session_id": "Robot_1-Session_2", "robot_id": device_id}
 
 
 def test_gemini_sends_system_prompt_separately(monkeypatch):

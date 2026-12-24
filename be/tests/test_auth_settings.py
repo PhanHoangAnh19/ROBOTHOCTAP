@@ -4,6 +4,20 @@ import secrets
 from unittest.mock import patch
 
 import pytest
+from pydantic import SecretStr
+
+from app.config import get_settings
+
+
+@pytest.fixture
+def settings_device_headers(client, admin):
+    admin_headers, _ = admin
+    device = client.post("/api/v1/devices", headers=admin_headers, json={"name": "Robot settings"})
+    assert device.status_code == 200
+    device_id = device.json()["id"]
+    issued = client.post(f"/api/v1/devices/{device_id}/token", headers=admin_headers)
+    assert issued.status_code == 200
+    return {"Authorization": "Bearer " + issued.json()["token"]}
 
 
 def test_login_correct_password(client, db, admin):
@@ -74,6 +88,35 @@ def test_put_settings_update(client, db, admin):
     # GET lại xác nhận
     get_result = client.get("/api/v1/settings", headers=headers)
     assert get_result.json()["reminder_cooldown_seconds"] == 60
+
+
+@pytest.mark.parametrize("jwt_configured", [True, False])
+def test_device_can_read_settings(client, settings_device_headers, jwt_configured, monkeypatch):
+    if not jwt_configured:
+        monkeypatch.setattr(get_settings(), "jwt_secret", SecretStr(""))
+
+    result = client.get("/api/v1/settings", headers=settings_device_headers)
+    assert result.status_code == 200
+    assert set(result.json()) == {
+        "posture_bad_threshold_seconds", "reminder_cooldown_seconds", "debounce_seconds",
+    }
+
+
+def test_device_cannot_update_settings(client, admin, settings_device_headers):
+    admin_headers, _ = admin
+    before = client.get("/api/v1/settings", headers=admin_headers).json()
+    result = client.put(
+        "/api/v1/settings",
+        headers=settings_device_headers,
+        json={"debounce_seconds": before["debounce_seconds"] + 1},
+    )
+    assert result.status_code in (401, 403)
+    assert client.get("/api/v1/settings", headers=admin_headers).json() == before
+
+
+def test_get_settings_rejects_invalid_token(client):
+    result = client.get("/api/v1/settings", headers={"Authorization": "Bearer invalid-test-token"})
+    assert result.status_code == 401
 
 
 def test_put_settings_unknown_key_422(client, db, admin):

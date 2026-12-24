@@ -42,6 +42,15 @@ def get_current_device(connection: Connection, credentials: Credentials):
     return verify_device(connection, credentials)
 
 
+def get_current_account_or_device(connection: Connection, credentials: Credentials):
+    try:
+        return verify_admin(connection, credentials)
+    except BusinessError as exc:
+        if credentials is None or exc.code not in ("unauthorized", "unavailable"):
+            raise
+    return verify_device(connection, credentials)
+
+
 def get_pagination(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
     return Pagination(limit, offset)
 

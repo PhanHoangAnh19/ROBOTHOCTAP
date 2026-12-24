@@ -89,6 +89,22 @@ def test_fifty_event_window(client, db):
                                "attention_warnings": 50, "ai_interactions": 0}
 
 
+@pytest.mark.parametrize("event_type,expected_category", [
+    ("ESCALATION", "Cảnh Báo Cần Hỗ Trợ Cảm Xúc"),
+    ("BAO_CAO_HOC_TAP", "Báo Cáo Tình Hình Học Tập"),
+    ("CANH_BAO_SUC_KHOE", "Cảnh Báo Sức Khỏe Lặp Lại"),
+])
+def test_sensor_event_stores_specific_category(client, db, event_type, expected_category):
+    detail = "Kiểm thử nhãn " + secrets.token_hex(8)
+    result = client.post("/sensor-event", json={"event_type": event_type, "detail": detail})
+    assert result.status_code == 200
+    row = db.execute(
+        "SELECT event_kind, category_label FROM learning_events WHERE event_detail = %s",
+        (detail,),
+    ).fetchone()
+    assert row == {"event_kind": event_type, "category_label": expected_category}
+
+
 def test_admin_and_device_token_lifecycle(client, db, admin):
     headers, tokens = admin
     assert client.get("/api/v1/devices").status_code == 401

@@ -15,6 +15,9 @@ CATEGORIES = {
     "KHOANG_CACH_MAT": "Khoảng Cách Đầu - Bàn",
     "MAT_TAP_TRUNG": "Cảnh báo Mất Tập Trung",
     "CONG_RIENG_TU": "Cổng Riêng Tư Chặn Ảnh",
+    "ESCALATION": "Cảnh Báo Cần Hỗ Trợ Cảm Xúc",
+    "BAO_CAO_HOC_TAP": "Báo Cáo Tình Hình Học Tập",
+    "CANH_BAO_SUC_KHOE": "Cảnh Báo Sức Khỏe Lặp Lại",
 }
 
 

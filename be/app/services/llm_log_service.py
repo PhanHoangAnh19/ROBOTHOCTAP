@@ -4,8 +4,8 @@ from app.config import get_settings
 from app.repositories import llm_log_repository as repository
 
 
-def record(connection, source, **fields):
-    repository.insert(connection, source, **fields)
+def record(connection, source, *, session_id=None, **fields):
+    repository.insert(connection, source, session_id=session_id, **fields)
     return {"status": "ok"}
 
 
