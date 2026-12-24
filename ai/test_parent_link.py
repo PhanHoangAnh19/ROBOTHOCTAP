@@ -95,7 +95,7 @@ def test_monitor_wiring():
     assert src.index('if check_escalation(question)["needs_escalation"]:') < src.index(
         "elif _handle_parent_link_text(question):")
     assert 'cv2.setMouseCallback("Mat Robot", _on_face_click)' in src
-    assert "or setup_screen == \"question\"" in src  # không nhắc uống nước... khi đang hỏi phụ huynh
+    assert 'setup_screen in ("question", "wifi")' in src  # không nhắc uống nước... khi đang hỏi phụ huynh
     assert "_show_face_image(render_question_screen())" in src
 
 

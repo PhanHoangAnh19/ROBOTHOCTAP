@@ -58,6 +58,10 @@ try:
     from ai.audio import mic_listener as mic_listener_api
     from ai.audio.mic_listener import MicVoiceController, find_mic_backend
     from ai.ui.companion_face import RobotFaceRenderer, render_privacy_xray
+    from ai.ui.wifi_screen import (
+        CONNECTED_SPEECH, FAILED_SPEECH, OFFLINE_SPEECH, connecting_speech, render_wifi_screen,
+    )
+    from ai.utils.wifi_setup import WifiSetup, wifi_setup_enabled
     from ai.ui.parent_link import (
         CHOICE_NO, CHOICE_YES, NO_SPEECH, QUESTION_SPEECH, RECONNECT_UNAVAILABLE_SPEECH, YES_SPEECH,
         ParentLinkSetup, add_later_button, hit, is_reconnect_request, later_button, parse_yes_no,
@@ -94,6 +98,10 @@ except ImportError:
     from audio import mic_listener as mic_listener_api
     from audio.mic_listener import MicVoiceController, find_mic_backend
     from ui.companion_face import RobotFaceRenderer, render_privacy_xray
+    from ui.wifi_screen import (
+        CONNECTED_SPEECH, FAILED_SPEECH, OFFLINE_SPEECH, connecting_speech, render_wifi_screen,
+    )
+    from utils.wifi_setup import WifiSetup, wifi_setup_enabled
     from ui.parent_link import (
         CHOICE_NO, CHOICE_YES, NO_SPEECH, QUESTION_SPEECH, RECONNECT_UNAVAILABLE_SPEECH, YES_SPEECH,
         ParentLinkSetup, add_later_button, hit, is_reconnect_request, later_button, parse_yes_no,
@@ -1067,6 +1075,8 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
     # Chế độ robot: chưa ghép với phụ huynh thì không gửi gì lên backend (dữ liệu không gắn với bé nào,
     # phụ huynh chọn "không" thì càng không được gửi). Ghép xong có token -> gửi bình thường.
     publisher.local_only = bool(pi_auto)
+    # Mất Wi-Fi (vd mang robot sang nhà khác): màn hình hướng dẫn đưa mã QR Wi-Fi trước camera.
+    wifi = WifiSetup() if pi_auto and wifi_setup_enabled() else None
     face_clicks: queue.Queue = queue.Queue(maxsize=8)
     parent_question_spoken = [False]
 
@@ -1105,6 +1115,10 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
         """Câu phụ huynh nói khi đang hỏi có/không, đang hiện QR, hoặc "kết nối ba mẹ". True = đã xử lý."""
         if not pi_auto:
             return False
+        if wifi is not None and wifi.show_screen and not wifi.connecting:
+            if parse_yes_no(text) == CHOICE_NO:  # "để sau", "không": chỗ này không có Wi-Fi
+                wifi.dismiss()
+                return True
         screen_now = _setup_screen()
         answer = parse_yes_no(text)
         if screen_now == "question" and answer is not None:
@@ -1375,11 +1389,21 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                         0.55, (100, 235, 100), 2)
         visual_now = monotonic()
         setup_screen = _setup_screen()
+        if wifi is not None:
+            wifi_event = wifi.update(raw_frame, visual_now)
+            wifi_speech = {"offline": OFFLINE_SPEECH, "failed": FAILED_SPEECH, "connected": CONNECTED_SPEECH,
+                           "connecting": connecting_speech(wifi.ssid)}.get(wifi_event or "")
+            if wifi_speech:
+                print(f"[WI-FI] {wifi_event}" + (f": {wifi.ssid}" if wifi_event == "connecting" else ""), flush=True)
+                speaker.say(wifi_speech, allow_cloud=False, remember=False)
+                next_face_frame = 0.0
+            if wifi.show_screen:
+                setup_screen = "wifi"
         if setup_screen == "question" and not parent_question_spoken[0] and speaker.is_idle():
             speaker.say(QUESTION_SPEECH, allow_cloud=False, remember=False)
             parent_question_spoken[0] = True
         care_busy = (capture is not None or llm_state["busy"] or teach_back.round_open
-                     or setup_screen == "question"
+                     or setup_screen in ("question", "wifi")
                      or care_chat or brain_break.round_open or not followup_queue.empty() or not speaker.is_idle()
                      or visual_now < max(quiet_after_activity_until, break_until))
         event = care_schedule.update(
@@ -1464,7 +1488,10 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                     "nudge" if visual_nudge else
                     teach_mood if visual_now < teach_mood_until else
                     "letter" if letter_box.pending_is_remote or visual_now < letter_visible_until else "idle")
-            if setup_screen == "question":
+            if setup_screen == "wifi":
+                wifi_img = render_wifi_screen(connecting_ssid=wifi.ssid if wifi.connecting else "")
+                _show_face_image(wifi_img if wifi.connecting else add_later_button(wifi_img))
+            elif setup_screen == "question":
                 _show_face_image(render_question_screen())
             elif pairing_on_face:
                 pairing_img = render_pairing_screen(pairing)
@@ -1489,6 +1516,8 @@ def run_monitor(enable_pose: bool, enable_attention: bool, enable_gate: bool = T
                     if hit(rect, click_x, click_y):
                         _apply_parent_choice(choice)
                         break
+            elif setup_screen == "wifi" and not wifi.connecting and hit(later_button(), click_x, click_y):
+                wifi.dismiss()
             elif setup_screen == "pairing" and pi_auto and hit(later_button(), click_x, click_y):
                 _apply_parent_choice(CHOICE_NO)
         key = cv2.waitKey(1) & 0xFF
